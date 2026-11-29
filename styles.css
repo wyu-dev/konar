@@ -879,9 +879,61 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 body.riding-mode .map-floating-hint,
+body.riding-mode .mobile-panel-toggle,
 body.riding-mode #plannerBottomLeft,
 body.riding-mode #plannerBottomRight {
   display: none !important;
+}
+
+.mobile-panel-toggle {
+  display: none;
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  z-index: 15;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  color: var(--text);
+  font-size: 0.78rem;
+  font-weight: 700;
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+}
+
+body.panel-collapsed .planner-panel {
+  display: none !important;
+}
+
+body.panel-collapsed .mobile-panel-toggle svg {
+  transform: rotate(180deg);
+}
+
+.nav-reroute-chip {
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #F59E0B;
+  color: #0F172A;
+  animation: rerouteBlink 0.9s ease-in-out infinite;
+}
+
+.nav-reroute-chip.updated {
+  background: #22C55E;
+  color: #052E16;
+  animation: none;
+}
+
+@keyframes rerouteBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
 }
 
 .map-bottom-left {
@@ -1157,9 +1209,10 @@ body.riding-mode #plannerBottomRight {
 }
 
 .hud-mini-btn {
-  height: 40px;
-  min-width: 40px;
-  padding: 0 10px;
+  height: 44px;
+  min-width: 44px;
+  padding: 0 11px;
+  gap: 5px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.08);
@@ -1172,6 +1225,10 @@ body.riding-mode #plannerBottomRight {
   cursor: pointer;
 }
 
+.hud-mini-btn.busy svg {
+  animation: spin 0.7s linear infinite;
+}
+
 .hud-mini-btn.active {
   background: var(--amber);
   color: #0F172A;
@@ -1179,7 +1236,7 @@ body.riding-mode #plannerBottomRight {
 }
 
 .hud-stop-btn {
-  height: 40px;
+  height: 44px;
   padding: 0 16px;
   border-radius: 12px;
   border: none;
@@ -1373,18 +1430,102 @@ code {
   border-radius: 4px;
 }
 
-/* ---------------- Mobile Layout ---------------- */
-@media (max-width: 820px) {
+/* ---------------- Mobile Portrait Layout ---------------- */
+@media (max-width: 820px) and (orientation: portrait) {
   .app-shell { flex-direction: column; }
   .planner-panel {
     width: 100%;
     min-width: 0;
     max-width: none;
-    max-height: 55dvh;
+    max-height: 54dvh;
+    padding-top: env(safe-area-inset-top);
     border-right: none;
     border-bottom: 1px solid var(--border);
   }
-  .map-stage { flex: 1; min-height: 45dvh; }
+  .map-stage { flex: 1; min-height: 46dvh; }
   .map-floating-hint { display: none; }
+  .mobile-panel-toggle { display: inline-flex; }
+  .brand-bar { padding: 10px 14px 6px; }
+  .mode-tab { padding: 11px 10px; }
+  .roundtrip-summary { padding: 10px 10px 8px; }
+  .profile-pill { padding: 10px 6px; font-size: 0.8rem; min-height: 44px; }
   .hud-stats { gap: 10px; }
+  .ride-hud-grid { padding: 10px 12px; gap: 8px; }
+  .hud-controls { width: 100%; justify-content: space-between; }
+  .hud-stop-btn { flex: 1; }
+}
+
+/* ---------------- Mobile / Handlebar Landscape Auto-Rotate Layout ---------------- */
+@media (orientation: landscape) and (max-height: 600px) {
+  .app-shell {
+    flex-direction: row;
+  }
+  .planner-panel {
+    width: 325px;
+    min-width: 295px;
+    max-width: 350px;
+    height: 100dvh;
+    max-height: 100dvh;
+    padding-left: env(safe-area-inset-left);
+    border-right: 1px solid var(--border);
+    border-bottom: none;
+  }
+  .map-stage {
+    flex: 1;
+    height: 100dvh;
+    min-height: 0;
+  }
+  .mobile-panel-toggle { display: inline-flex; }
+  .map-floating-hint { display: none; }
+  .brand-bar { padding: 8px 12px 6px; }
+  .brand-title { font-size: 1rem; }
+  .brand-sub { display: none; }
+  .mode-tab { padding: 9px 8px; font-size: 0.86rem; }
+  .location-section { padding: 7px 10px; }
+  .roundtrip-summary { padding: 8px 8px 6px; }
+  .duration-pill-track { width: 96px; height: 15px; }
+  .profile-pills { padding: 4px 10px 8px; gap: 6px; }
+  .profile-pill { padding: 8px 5px; font-size: 0.76rem; }
+  .route-stats-panel { padding: 4px 10px 14px; }
+  .metrics-grid { gap: 5px; }
+  .metric-card { padding: 7px 6px; min-width: 0; }
+  .metric-label { font-size: 0.62rem; }
+  .metric-value { font-size: 0.92rem; }
+  .start-ride-btn { padding: 11px 14px; font-size: 0.92rem; }
+  .map-bottom-left { bottom: max(12px, env(safe-area-inset-bottom)); left: 12px; }
+  .map-bottom-right { bottom: max(12px, env(safe-area-inset-bottom)); right: max(12px, env(safe-area-inset-right)); }
+
+  /* Live Ride Cockpit in Landscape: Dock left so right/center road horizon stays clear! */
+  .ride-nav-banner {
+    top: max(10px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    right: auto;
+    margin: 0;
+    width: min(370px, calc(100vw - 84px));
+    padding: 10px 12px;
+    gap: 10px;
+    border-radius: 14px;
+  }
+  .nav-arrow-box { width: 44px; height: 44px; border-radius: 11px; }
+  .nav-dist-row strong { font-size: 1.12rem; }
+  .nav-instruction { font-size: 0.84rem; }
+
+  .ride-hud {
+    bottom: max(10px, env(safe-area-inset-bottom));
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    max-width: 660px;
+    border-radius: 16px;
+  }
+  .ride-hud-grid {
+    padding: 8px 12px;
+    gap: 10px;
+    flex-wrap: nowrap;
+  }
+  .hud-speed-box { min-width: 58px; padding: 6px 8px; }
+  .hud-speed-box strong { font-size: 1.35rem; }
+  .hud-stats { gap: 12px; }
+  .hud-stat-item strong { font-size: 0.92rem; }
+  .hud-mini-btn { height: 38px; min-width: 38px; padding: 0 9px; font-size: 0.74rem; }
+  .hud-stop-btn { height: 38px; padding: 0 12px; font-size: 0.8rem; }
 }

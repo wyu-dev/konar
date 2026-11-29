@@ -6,8 +6,10 @@ import {
   destinationPoint,
   haversineKm,
   bearingBetween,
+  snapToRoute,
   generateRoundtrip,
   generatePointToPoint,
+  rerouteFromPosition,
   searchPlaces,
   reverseGeocode,
 } from './engine.js';
@@ -44,6 +46,7 @@ const state = {
   mapStyle: 'liberty',
   showHeatmap: true,
   showCone: true,
+  autoReroute: true,
   strictCardo: false,
   lastResult: null,
   requestSeq: 0,
@@ -61,6 +64,14 @@ const state = {
   lastRouteIdx: 0,
   lastSpokenStep: -1,
   wakeLock: null,
+
+  // Rerouting state machine
+  rerouting: false,
+  offRouteHits: 0,
+  lastRerouteAt: 0,
+  rerouteCount: 0,
+  lastRiderPos: null, // { lat, lon, heading }
+  simDeviateSteps: 0,
 
   // High-accuracy GPS locator state
   locateWatchId: null,
@@ -122,6 +133,8 @@ const els = {
   turnsCount: $('turnsCount'),
   turnsList: $('turnsList'),
   mapHint: $('mapHint'),
+  mobilePanelToggle: $('mobilePanelToggle'),
+  mobilePanelToggleLabel: $('mobilePanelToggleLabel'),
   cancelFab: $('cancelFab'),
   cancelFabLabel: $('cancelFabLabel'),
   settingsFab: $('settingsFab'),
@@ -131,6 +144,7 @@ const els = {
   optMotorway: $('optMotorway'),
   optToll: $('optToll'),
   optFerry: $('optFerry'),
+  optAutoReroute: $('optAutoReroute'),
   optHeatmap: $('optHeatmap'),
   optCone: $('optCone'),
   optStrictCardo: $('optStrictCardo'),
@@ -144,6 +158,7 @@ const els = {
   navArrowBox: $('navArrowBox'),
   navStepDist: $('navStepDist'),
   navTrackingBadge: $('navTrackingBadge'),
+  navRerouteBadge: $('navRerouteBadge'),
   navInstruction: $('navInstruction'),
   navVoiceBtn: $('navVoiceBtn'),
   rideHud: $('rideHud'),
@@ -153,6 +168,7 @@ const els = {
   hudRemainTime: $('hudRemainTime'),
   hudElapsed: $('hudElapsed'),
   hudRecenterBtn: $('hudRecenterBtn'),
+  hudRerouteBtn: $('hudRerouteBtn'),
   hudSimBtn: $('hudSimBtn'),
   endRideBtn: $('endRideBtn'),
 };
@@ -859,29 +875,142 @@ function getTurnArrowSvg(maneuverType = 8) {
   return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>`;
 }
 
-function updateRidePosition(lat, lon, headingDeg, speedKmh, nearestIdxHint = null) {
+const OFF_ROUTE_METERS = 55;
+const REROUTE_COOLDOWN_MS = 10000;
+
+function showRerouteBadge(text, updated = false) {
+  if (!text) {
+    els.navRerouteBadge.classList.add('hidden');
+    els.navRerouteBadge.classList.remove('updated');
+    return;
+  }
+  els.navRerouteBadge.textContent = text;
+  els.navRerouteBadge.classList.toggle('updated', updated);
+  els.navRerouteBadge.classList.remove('hidden');
+}
+
+function getRemainingRoundtripAnchors(curLat, curLon) {
+  const rt = state.lastResult?.route;
+  if (!rt?.waypoints || rt.waypoints.length <= 2) return [];
+  const coords = rt.coordinates || [];
+  const intermediates = rt.waypoints.slice(1, -1);
+
+  return intermediates.filter((wp) => {
+    const distKm = haversineKm(curLat, curLon, wp.lat, wp.lon);
+    if (distKm < 0.4) return false; // already reached
+    const snap = snapToRoute(wp.lat, wp.lon, coords, 0, coords.length - 1);
+    return snap.nearestIdx > state.lastRouteIdx + 6;
+  });
+}
+
+async function triggerReroute(lat, lon, headingDeg, { manual = false } = {}) {
+  if (!state.riding || !state.lastResult || state.rerouting) return;
+  const now = Date.now();
+  if (!manual && now - state.lastRerouteAt < REROUTE_COOLDOWN_MS) return;
+
+  state.rerouting = true;
+  state.offRouteHits = 0;
+  state.lastRerouteAt = now;
+
+  els.hudRerouteBtn.classList.add('busy');
+  showRerouteBadge('Rerouting...', false);
+  els.navInstruction.textContent = 'Off route — recalculating motorcycle route...';
+  speakInstruction('Off route. Recalculating.');
+
+  try {
+    const wps = state.lastResult.route.waypoints || [];
+    const finishPos =
+      state.mode === 'AB' && state.end
+        ? { lat: state.end.lat, lon: state.end.lon }
+        : wps[wps.length - 1] || { lat: state.start.lat, lon: state.start.lon };
+
+    const remainingWaypoints =
+      state.mode === 'ROUNDTRIP' ? getRemainingRoundtripAnchors(lat, lon) : [];
+
+    const newResult = await rerouteFromPosition({
+      currentPos: { lat, lon },
+      headingDeg,
+      remainingWaypoints,
+      finishPos,
+      mode: state.mode,
+      profile: state.profile,
+      excludes: Array.from(state.excludes),
+      previousMeta: {
+        targetKm: state.lastResult.targetKm,
+        durationLevel: state.lastResult.durationLevel,
+        direction: state.lastResult.direction,
+        baseAngle: state.lastResult.baseAngle,
+        jitter: state.lastResult.jitter,
+        bearingDeg: state.lastResult.bearingDeg,
+      },
+    });
+
+    if (!state.riding) return;
+    state.lastResult = newResult;
+    state.lastRouteIdx = 0;
+    state.simIdx = 0;
+    state.simDeviateSteps = 0;
+    state.lastSpokenStep = -1;
+    state.rerouteCount += 1;
+
+    // Update map polyline & curvature heatmap without resetting 3D ride camera
+    drawRouteOnMap(newResult, false);
+    const steps = newResult.route.maneuvers || [];
+    els.turnsCount.textContent = `${steps.length} steps`;
+
+    showRerouteBadge('Updated', true);
+    setTimeout(() => {
+      if (!state.rerouting) showRerouteBadge('', false);
+    }, 2600);
+
+    const firstStep = steps[0]?.instruction || 'Continue along updated route';
+    speakInstruction(`Route updated. ${firstStep}`);
+    updateRidePosition(lat, lon, headingDeg, Number(els.hudSpeed.textContent) || 0, 0, 10);
+  } catch (err) {
+    console.warn('[Konar Reroute] failed:', err);
+    showRerouteBadge('Retry soon', false);
+    setTimeout(() => {
+      if (!state.rerouting) showRerouteBadge('', false);
+    }, 2500);
+  } finally {
+    state.rerouting = false;
+    els.hudRerouteBtn.classList.remove('busy');
+  }
+}
+
+function updateRidePosition(lat, lon, headingDeg, speedKmh, nearestIdxHint = null, gpsAccMeters = 10) {
   if (!state.riding || !state.lastResult) return;
   const coords = state.lastResult.route.coordinates;
   const cumDist = state.lastResult.analysis.cumDistKm;
   const totalKm = cumDist[cumDist.length - 1] || state.lastResult.route.distanceKm || 1;
   const maneuvers = state.lastResult.route.maneuvers || [];
 
-  // Find closest point along route polyline using a forward sliding window
-  // (prevents closed roundtrip loops from snapping to the finish when starting!)
+  // Snap to route using exact perpendicular point-to-segment distance
   let bestIdx = nearestIdxHint ?? state.lastRouteIdx;
+  let crossTrackMeters = 0;
+
   if (nearestIdxHint === null) {
-    const winBack = 10;
+    const winBack = 12;
     const winFwd = Math.max(45, Math.floor(coords.length * 0.18));
     const minI = Math.max(0, state.lastRouteIdx - winBack);
     const maxI = Math.min(coords.length - 1, state.lastRouteIdx + winFwd);
-    let bestD = Infinity;
-    for (let i = minI; i <= maxI; i++) {
-      const d = haversineKm(lat, lon, coords[i][1], coords[i][0]);
-      if (d < bestD) {
-        bestD = d;
-        bestIdx = i;
+
+    let snap = snapToRoute(lat, lon, coords, minI, maxI);
+
+    // If rider looks off-route in local window, check full route (guarding closed-loop finish early on)
+    if (snap.distMeters > OFF_ROUTE_METERS) {
+      const searchMax =
+        state.mode === 'ROUNDTRIP' && state.lastRouteIdx < coords.length * 0.25
+          ? Math.floor(coords.length * 0.82)
+          : coords.length - 1;
+      const globalSnap = snapToRoute(lat, lon, coords, 0, searchMax);
+      if (globalSnap.distMeters < snap.distMeters - 20) {
+        snap = globalSnap;
       }
     }
+
+    bestIdx = snap.nearestIdx;
+    crossTrackMeters = snap.distMeters;
   }
   state.lastRouteIdx = bestIdx;
 
@@ -895,6 +1024,8 @@ function updateRidePosition(lat, lon, headingDeg, speedKmh, nearestIdxHint = nul
     const nextPt = coords[Math.min(coords.length - 1, bestIdx + 2)];
     heading = bearingBetween(lat, lon, nextPt[1], nextPt[0]);
   }
+
+  state.lastRiderPos = { lat, lon, heading };
 
   // Update live rider puck
   ensureLiveRiderMarker(lon, lat);
@@ -912,6 +1043,24 @@ function updateRidePosition(lat, lon, headingDeg, speedKmh, nearestIdxHint = nul
     });
   }
 
+  // Off-route detection state machine (requires 2 consecutive readings >55m & good GPS accuracy)
+  if (state.autoReroute && nearestIdxHint === null && !state.rerouting && remainKm > 0.12) {
+    if (crossTrackMeters > OFF_ROUTE_METERS && gpsAccMeters <= 45) {
+      state.offRouteHits += 1;
+      if (state.offRouteHits === 1) {
+        showRerouteBadge(`Off route (${Math.round(crossTrackMeters)} m)`, false);
+      }
+      if (state.offRouteHits >= 2) {
+        triggerReroute(lat, lon, heading, { manual: false });
+      }
+    } else if (crossTrackMeters <= 40) {
+      state.offRouteHits = 0;
+      if (!state.rerouting && els.navRerouteBadge.textContent.startsWith('Off route')) {
+        showRerouteBadge('', false);
+      }
+    }
+  }
+
   // Find upcoming maneuver
   let nextStepIdx = maneuvers.findIndex((m, idx) => idx > 0 && (m.shapeIndex ?? 0) > bestIdx);
   if (nextStepIdx === -1) nextStepIdx = Math.max(0, maneuvers.length - 1);
@@ -920,9 +1069,11 @@ function updateRidePosition(lat, lon, headingDeg, speedKmh, nearestIdxHint = nul
 
   els.navArrowBox.innerHTML = getTurnArrowSvg(step.type);
   els.navStepDist.textContent = formatStepDist(distToTurnKm);
-  els.navInstruction.textContent = step.instruction || 'Continue on route';
+  if (!state.rerouting) {
+    els.navInstruction.textContent = step.instruction || 'Continue on route';
+  }
 
-  if (nextStepIdx !== state.lastSpokenStep && distToTurnKm < 0.65) {
+  if (!state.rerouting && nextStepIdx !== state.lastSpokenStep && distToTurnKm < 0.65) {
     state.lastSpokenStep = nextStepIdx;
     speakInstruction(`In ${formatStepDist(distToTurnKm)}, ${step.instruction}`);
   }
@@ -957,14 +1108,21 @@ function startRide() {
   state.riding = true;
   state.followCamera = true;
   state.simulating = false;
+  state.rerouting = false;
+  state.offRouteHits = 0;
+  state.lastRerouteAt = 0;
+  state.simDeviateSteps = 0;
   state.lastRouteIdx = 0;
   state.lastSpokenStep = -1;
   state.rideStartMs = Date.now();
 
+  document.body.classList.remove('panel-collapsed');
   document.body.classList.add('riding-mode');
   els.rideNavBanner.classList.remove('hidden');
   els.rideHud.classList.remove('hidden');
   els.hudSimBtn.classList.remove('active');
+  els.hudRerouteBtn.classList.remove('busy');
+  showRerouteBadge('', false);
   els.navTrackingBadge.textContent = 'GPS';
   els.navTrackingBadge.classList.remove('sim');
 
@@ -975,7 +1133,7 @@ function startRide() {
 
   const coords = state.lastResult.route.coordinates;
   const initBrng = bearingBetween(coords[0][1], coords[0][0], coords[Math.min(3, coords.length - 1)][1], coords[Math.min(3, coords.length - 1)][0]);
-  updateRidePosition(coords[0][1], coords[0][0], initBrng, 0, 0);
+  updateRidePosition(coords[0][1], coords[0][0], initBrng, 0, 0, 10);
 
   const firstInstr = state.lastResult.route.maneuvers?.[0]?.instruction || 'Starting your Konar roundtrip ride.';
   speakInstruction(`Ride started. ${firstInstr}`);
@@ -1010,7 +1168,7 @@ function startGpsWatch() {
       if (acc < state.bestLiveGpsAcc) state.bestLiveGpsAcc = acc;
       updateGpsAccuracyCircle(latitude, longitude, acc);
       const speedKmh = typeof speed === 'number' && speed >= 0 ? speed * 3.6 : 0;
-      updateRidePosition(latitude, longitude, heading, speedKmh, null);
+      updateRidePosition(latitude, longitude, heading, speedKmh, null, acc);
     },
     (err) => {
       console.warn('[Konar GPS]', err.message);
@@ -1033,15 +1191,17 @@ function toggleSimulation() {
   state.simulating = true;
   state.followCamera = true;
   state.simIdx = 0;
+  state.simDeviateSteps = 0;
   els.hudSimBtn.classList.add('active');
   els.navTrackingBadge.textContent = 'SIM';
   els.navTrackingBadge.classList.add('sim');
 
-  const coords = state.lastResult.route.coordinates;
-  const stepJump = Math.max(1, Math.floor(coords.length / 180));
-
   state.simTimer = setInterval(() => {
-    if (!state.riding || !state.simulating) return;
+    if (!state.riding || !state.simulating || !state.lastResult) return;
+    const coords = state.lastResult.route.coordinates || [];
+    if (coords.length < 2) return;
+    const stepJump = Math.max(1, Math.floor(coords.length / 180));
+
     if (state.simIdx >= coords.length - 1) {
       els.navInstruction.textContent = 'Roundtrip complete! Welcome back.';
       els.navStepDist.textContent = '0 m';
@@ -1050,18 +1210,29 @@ function toggleSimulation() {
       stopSimulation();
       return;
     }
+
     const curr = coords[state.simIdx];
     const nextIdx = Math.min(coords.length - 1, state.simIdx + stepJump);
     const next = coords[nextIdx];
     const brng = bearingBetween(curr[1], curr[0], next[1], next[0]);
     const simSpeed = 62 + Math.round(Math.sin(state.simIdx * 0.25) * 14);
-    updateRidePosition(curr[1], curr[0], brng, simSpeed, state.simIdx);
+
+    if (state.simDeviateSteps > 0) {
+      // Simulate drifting ~200m sideways off the road so real off-route detection triggers rerouting!
+      state.simDeviateSteps -= 1;
+      const offPt = destinationPoint(curr[1], curr[0], 0.22, brng + 90);
+      updateRidePosition(offPt.lat, offPt.lon, (brng + 45) % 360, simSpeed, null, 8);
+      return;
+    }
+
+    updateRidePosition(curr[1], curr[0], brng, simSpeed, state.simIdx, 8);
     state.simIdx = nextIdx;
   }, 550);
 }
 
 function stopSimulation() {
   state.simulating = false;
+  state.simDeviateSteps = 0;
   if (state.simTimer) {
     clearInterval(state.simTimer);
     state.simTimer = null;
@@ -1070,6 +1241,8 @@ function stopSimulation() {
 
 function endRide() {
   state.riding = false;
+  state.rerouting = false;
+  state.offRouteHits = 0;
   stopSimulation();
   if (state.watchId !== null && 'geolocation' in navigator) {
     navigator.geolocation.clearWatch(state.watchId);
@@ -1079,6 +1252,8 @@ function endRide() {
   releaseWakeLock();
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   removeLiveRiderMarker();
+  showRerouteBadge('', false);
+  els.hudRerouteBtn.classList.remove('busy');
 
   document.body.classList.remove('riding-mode');
   els.rideNavBanner.classList.add('hidden');
@@ -1277,6 +1452,16 @@ els.startRideBtn.addEventListener('click', startRide);
 els.startRideFab.addEventListener('click', startRide);
 els.endRideBtn.addEventListener('click', endRide);
 els.hudSimBtn.addEventListener('click', toggleSimulation);
+els.hudRerouteBtn.addEventListener('click', () => {
+  if (!state.riding || !state.lastResult) return;
+  if (state.simulating) {
+    // In Sim mode: drift 220m off-route for 2 ticks so user watches live auto-rerouting!
+    state.lastRerouteAt = 0;
+    state.simDeviateSteps = 2;
+  } else if (state.lastRiderPos) {
+    triggerReroute(state.lastRiderPos.lat, state.lastRiderPos.lon, state.lastRiderPos.heading, { manual: true });
+  }
+});
 els.hudRecenterBtn.addEventListener('click', () => {
   state.followCamera = true;
 });
@@ -1284,6 +1469,26 @@ els.navVoiceBtn.addEventListener('click', () => {
   state.voiceEnabled = !state.voiceEnabled;
   els.navVoiceBtn.classList.toggle('active', state.voiceEnabled);
   if (!state.voiceEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+});
+
+// Mobile Full-Map / Planner Collapse Toggle
+els.mobilePanelToggle.addEventListener('click', () => {
+  const collapsed = document.body.classList.toggle('panel-collapsed');
+  els.mobilePanelToggleLabel.textContent = collapsed ? 'Show Planner' : 'Full Map';
+  setTimeout(() => map.resize(), 80);
+});
+
+// Auto-rotate & responsive resize handling for MapLibre GL
+const mapContainerEl = document.getElementById('map');
+if ('ResizeObserver' in window && mapContainerEl) {
+  new ResizeObserver(() => {
+    if (mapReady) map.resize();
+  }).observe(mapContainerEl);
+}
+window.addEventListener('orientationchange', () => {
+  setTimeout(() => {
+    if (mapReady) map.resize();
+  }, 220);
 });
 
 // Settings Modal
@@ -1314,6 +1519,14 @@ function wireExcludeCheckbox(checkbox, key) {
 wireExcludeCheckbox(els.optMotorway, 'motorway');
 wireExcludeCheckbox(els.optToll, 'toll');
 wireExcludeCheckbox(els.optFerry, 'ferry');
+
+els.optAutoReroute.addEventListener('change', () => {
+  state.autoReroute = els.optAutoReroute.checked;
+  if (!state.autoReroute) {
+    state.offRouteHits = 0;
+    showRerouteBadge('', false);
+  }
+});
 
 els.optHeatmap.addEventListener('change', () => {
   state.showHeatmap = els.optHeatmap.checked;

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'konar-pwa-v3';
+const CACHE_NAME = 'konar-pwa-v4';
 const APP_SHELL = [
   './',
   './index.html',

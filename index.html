@@ -299,10 +299,16 @@
     <main class="map-stage">
       <div id="map"></div>
 
-      <!-- Planner Hint -->
+      <!-- Planner Hint + Mobile Panel Toggle -->
       <div class="map-floating-hint" id="mapHint">
         Click map or drag green pin to relocate Start
       </div>
+      <button type="button" class="mobile-panel-toggle" id="mobilePanelToggle" title="Toggle planner panel">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <polyline points="18 15 12 9 6 15"></polyline>
+        </svg>
+        <span id="mobilePanelToggleLabel">Full Map</span>
+      </button>
 
       <!-- LIVE RIDE COCKPIT: Top Turn-by-Turn Banner -->
       <div class="ride-nav-banner hidden" id="rideNavBanner">
@@ -316,6 +322,7 @@
           <div class="nav-dist-row">
             <strong id="navStepDist">-- m</strong>
             <span class="nav-mode-chip" id="navTrackingBadge">GPS</span>
+            <span class="nav-reroute-chip hidden" id="navRerouteBadge">Rerouting...</span>
           </div>
           <div class="nav-instruction" id="navInstruction">Head out along route...</div>
         </div>
@@ -358,6 +365,13 @@
                 <circle cx="12" cy="12" r="3"></circle>
                 <path d="M12 2v3m0 14v3M2 12h3m14 0h3"></path>
               </svg>
+            </button>
+            <button type="button" class="hud-mini-btn" id="hudRerouteBtn" title="Recalculate route (or test off-route in Sim)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+              </svg>
+              <span>Reroute</span>
             </button>
             <button type="button" class="hud-mini-btn" id="hudSimBtn" title="Toggle Demo Ride Simulation">
               Sim
@@ -437,7 +451,14 @@
           <input type="checkbox" id="optFerry" checked />
         </label>
 
-        <div class="setting-group-label" style="margin-top: 16px;">Visuals &amp; Behavior</div>
+        <div class="setting-group-label" style="margin-top: 16px;">Navigation &amp; Visuals</div>
+        <label class="toggle-row">
+          <div>
+            <strong>Auto Reroute (Off-Route Detection)</strong>
+            <small>Automatically recalculate when &gt;55 m off the route</small>
+          </div>
+          <input type="checkbox" id="optAutoReroute" checked />
+        </label>
         <label class="toggle-row">
           <div>
             <strong>Curvature Heatmap Colors</strong>

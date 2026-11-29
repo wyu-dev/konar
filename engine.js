@@ -75,6 +75,48 @@ export function angleDiff(a, b) {
   return d > 180 ? 360 - d : d;
 }
 
+// Fast accurate point-to-segment distance in meters using local equirectangular projection
+export function pointToSegmentDistMeters(lat, lon, latA, lonA, latB, lonB) {
+  const cosLat = Math.cos(lat * DEG2RAD);
+  const M_PER_DEG_LAT = 111132.954;
+  const M_PER_DEG_LON = 111319.49 * cosLat;
+
+  const px = (lon - lonA) * M_PER_DEG_LON;
+  const py = (lat - latA) * M_PER_DEG_LAT;
+  const bx = (lonB - lonA) * M_PER_DEG_LON;
+  const by = (latB - latA) * M_PER_DEG_LAT;
+
+  const lenSq = bx * bx + by * by;
+  let t = 0;
+  if (lenSq > 1e-6) {
+    t = Math.max(0, Math.min(1, (px * bx + py * by) / lenSq));
+  }
+  const dx = px - t * bx;
+  const dy = py - t * by;
+  return Math.hypot(dx, dy);
+}
+
+// Snap rider position onto route polyline [minI..maxI] with exact cross-track distance
+export function snapToRoute(lat, lon, coords, minI = 0, maxI = coords.length - 1) {
+  if (!coords || coords.length < 2) return { nearestIdx: 0, distMeters: 0 };
+  const lo = Math.max(0, minI);
+  const hi = Math.min(coords.length - 2, maxI);
+  let bestDist = Infinity;
+  let bestIdx = lo;
+  for (let i = lo; i <= hi; i++) {
+    const d = pointToSegmentDistMeters(
+      lat, lon,
+      coords[i][1], coords[i][0],
+      coords[i + 1][1], coords[i + 1][0]
+    );
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return { nearestIdx: bestIdx, distMeters: bestDist };
+}
+
 export function computeTargetKm(level) {
   return Math.floor((350.0 * level) / 8.0);
 }
@@ -618,6 +660,61 @@ export async function generatePointToPoint(params) {
       weighting: WEIGHTING_MAP[profile],
       waypoints: `${start.lon.toFixed(6)},${start.lat.toFixed(6)};${end.lon.toFixed(6)},${end.lat.toFixed(6)}`,
       roundtrip: false,
+      exclude: excludes.join(','),
+      allow_ferry: !avoidFerry,
+    },
+    route,
+    analysis,
+  };
+}
+
+// ---------------- Live Off-Route Recalculation (Roundtrip + A->B) ----------------
+
+export async function rerouteFromPosition({
+  currentPos,
+  headingDeg,
+  remainingWaypoints,
+  finishPos,
+  mode,
+  profile,
+  excludes,
+  previousMeta = {},
+}) {
+  const cur = { lat: Number(currentPos.lat), lon: Number(currentPos.lon) };
+  const fin = { lat: Number(finishPos.lat), lon: Number(finishPos.lon) };
+
+  // Filter out any remaining waypoint that is already very close (<350m) to current position
+  const filteredAnchors = (remainingWaypoints || []).filter(
+    (wp) => haversineKm(cur.lat, cur.lon, wp.lat, wp.lon) > 0.35
+  );
+
+  const waypoints = [cur, ...filteredAnchors, fin];
+  const heading = typeof headingDeg === 'number' && !Number.isNaN(headingDeg) ? headingDeg : undefined;
+
+  let route;
+  try {
+    route = await routeWithFallback(waypoints, profile, excludes, heading);
+  } catch {
+    // Fallback: route straight back to finish if an intermediate anchor became unreachable
+    route = await routeWithFallback([cur, fin], profile, excludes, heading);
+  }
+
+  const analysis = analyzeCurvature(route.coordinates);
+  const avoidFerry = excludes.includes('ferry');
+
+  return {
+    ...previousMeta,
+    mode,
+    profile,
+    rerouted: true,
+    reroutedAt: Date.now(),
+    candidatesEvaluated: 1,
+    equivalentSpec: {
+      endpoint: '/v2/reroute',
+      weighting: WEIGHTING_MAP[profile] || 'curvature',
+      waypoints: waypoints.map((w) => `${w.lon.toFixed(6)},${w.lat.toFixed(6)}`).join(';'),
+      roundtrip: mode === 'ROUNDTRIP',
+      bearings: heading !== undefined ? String(Math.round(heading)) : null,
       exclude: excludes.join(','),
       allow_ferry: !avoidFerry,
     },
