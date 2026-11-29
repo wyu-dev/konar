@@ -1,0 +1,1162 @@
+// Konar — Motorcycle Curvy Roundtrip PWA + Live Start Ride Cockpit
+import {
+  DIRECTION_ANGLES,
+  DIRECTION_LABELS,
+  computeTargetKm,
+  destinationPoint,
+  haversineKm,
+  bearingBetween,
+  generateRoundtrip,
+  generatePointToPoint,
+  searchPlaces,
+  reverseGeocode,
+} from './engine.js';
+
+// Free Map Styles (Zero API Keys!)
+const FREE_MAP_STYLES = {
+  liberty: 'https://tiles.openfreemap.org/styles/liberty',
+  bright: 'https://tiles.openfreemap.org/styles/bright',
+  positron: 'https://tiles.openfreemap.org/styles/positron',
+  osm: {
+    version: 8,
+    sources: {
+      osm: {
+        type: 'raster',
+        tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
+        tileSize: 256,
+        attribution: '&copy; OpenStreetMap contributors',
+      },
+    },
+    layers: [{ id: 'osm-tiles', type: 'raster', source: 'osm' }],
+  },
+};
+
+const state = {
+  mode: 'ROUNDTRIP', // 'ROUNDTRIP' | 'AB'
+  start: { lat: 3.8985, lon: 103.3568, label: 'Current Location (Sungai Karang, Kuantan)' },
+  end: null,
+  durationLevel: 4, // 1..8
+  direction: 'North',
+  randomAngle: Math.floor(Math.random() * 315),
+  jitter: Math.floor(Math.random() * 20),
+  profile: 'curvy', // 'direct' | 'curvy' | 'supercurvy'
+  excludes: new Set(['ferry']),
+  mapStyle: 'liberty',
+  showHeatmap: true,
+  showCone: true,
+  strictCardo: false,
+  lastResult: null,
+  requestSeq: 0,
+
+  // Live Ride Cockpit state
+  riding: false,
+  simulating: false,
+  voiceEnabled: true,
+  followCamera: true,
+  watchId: null,
+  simTimer: null,
+  elapsedTimer: null,
+  rideStartMs: 0,
+  simIdx: 0,
+  lastRouteIdx: 0,
+  lastSpokenStep: -1,
+  wakeLock: null,
+};
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  installPwaBtn: $('installPwaBtn'),
+  tabDestination: $('tabDestination'),
+  tabRoundtrip: $('tabRoundtrip'),
+  startInput: $('startInput'),
+  startResults: $('startResults'),
+  endInput: $('endInput'),
+  endResults: $('endResults'),
+  destRow: $('destRow'),
+  gpsBtn: $('gpsBtn'),
+  roundtripSummary: $('roundtripSummary'),
+  durationTrigger: $('durationTrigger'),
+  directionTrigger: $('directionTrigger'),
+  durationPillFill: $('durationPillFill'),
+  durationMeta: $('durationMeta'),
+  directionDisplay: $('directionDisplay'),
+  bearingMeta: $('bearingMeta'),
+  rtEditor: $('rtEditor'),
+  closeRtEditor: $('closeRtEditor'),
+  durationSlider: $('durationSlider'),
+  sliderKmLabel: $('sliderKmLabel'),
+  compassGrid: $('compassGrid'),
+  compassNeedleWrap: $('compassNeedleWrap'),
+  pillDirect: $('pillDirect'),
+  pillCurvy: $('pillCurvy'),
+  pillSupercurvy: $('pillSupercurvy'),
+  infoBanner: $('infoBanner'),
+  loadingIndicator: $('loadingIndicator'),
+  loadingText: $('loadingText'),
+  errorBanner: $('errorBanner'),
+  statsContent: $('statsContent'),
+  startRideBtn: $('startRideBtn'),
+  startRideFab: $('startRideFab'),
+  statDistance: $('statDistance'),
+  statTarget: $('statTarget'),
+  statDuration: $('statDuration'),
+  statEngine: $('statEngine'),
+  statCurvature: $('statCurvature'),
+  statDegKm: $('statDegKm'),
+  statHairpins: $('statHairpins'),
+  barStraight: $('barStraight'),
+  barCurvy: $('barCurvy'),
+  barSuper: $('barSuper'),
+  lblStraight: $('lblStraight'),
+  lblCurvy: $('lblCurvy'),
+  lblSuper: $('lblSuper'),
+  shuffleBtn: $('shuffleBtn'),
+  exportGpxBtn: $('exportGpxBtn'),
+  turnsCount: $('turnsCount'),
+  turnsList: $('turnsList'),
+  mapHint: $('mapHint'),
+  cancelFab: $('cancelFab'),
+  cancelFabLabel: $('cancelFabLabel'),
+  settingsFab: $('settingsFab'),
+  settingsModal: $('settingsModal'),
+  closeSettingsBtn: $('closeSettingsBtn'),
+  mapStyleGrid: $('mapStyleGrid'),
+  optMotorway: $('optMotorway'),
+  optToll: $('optToll'),
+  optFerry: $('optFerry'),
+  optHeatmap: $('optHeatmap'),
+  optCone: $('optCone'),
+  optStrictCardo: $('optStrictCardo'),
+  openInspectorBtn: $('openInspectorBtn'),
+  inspectorModal: $('inspectorModal'),
+  closeInspectorBtn: $('closeInspectorBtn'),
+  inspectorJson: $('inspectorJson'),
+
+  // Ride Cockpit elements
+  rideNavBanner: $('rideNavBanner'),
+  navArrowBox: $('navArrowBox'),
+  navStepDist: $('navStepDist'),
+  navTrackingBadge: $('navTrackingBadge'),
+  navInstruction: $('navInstruction'),
+  navVoiceBtn: $('navVoiceBtn'),
+  rideHud: $('rideHud'),
+  rideProgressFill: $('rideProgressFill'),
+  hudSpeed: $('hudSpeed'),
+  hudRemainKm: $('hudRemainKm'),
+  hudRemainTime: $('hudRemainTime'),
+  hudElapsed: $('hudElapsed'),
+  hudRecenterBtn: $('hudRecenterBtn'),
+  hudSimBtn: $('hudSimBtn'),
+  endRideBtn: $('endRideBtn'),
+};
+
+// ---------------- PWA Registration & Install Prompt ----------------
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('[Konar SW]', e));
+  });
+}
+
+let deferredInstallPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  els.installPwaBtn.classList.remove('hidden');
+});
+
+els.installPwaBtn.addEventListener('click', async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  els.installPwaBtn.classList.add('hidden');
+});
+
+// ---------------- Helpers ----------------
+
+function getEffectiveBearing() {
+  const base = state.direction === 'Random' ? state.randomAngle : (DIRECTION_ANGLES[state.direction] ?? 0);
+  return { base, total: (base + state.jitter) % 360 };
+}
+
+function formatTime(mins) {
+  if (mins < 60) return `${Math.max(1, Math.round(mins))} min`;
+  const h = Math.floor(mins / 60);
+  const m = Math.round(mins % 60);
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+function formatStepDist(km) {
+  if (km < 1) return `${Math.max(10, Math.round((km * 1000) / 10) * 10)} m`;
+  return `${km.toFixed(1)} km`;
+}
+
+function formatElapsed(ms) {
+  const totalSec = Math.floor(ms / 1000);
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildCompassConeGeoJSON() {
+  if (!state.showCone || state.mode !== 'ROUNDTRIP' || state.riding) {
+    return { type: 'FeatureCollection', features: [] };
+  }
+  const { total } = getEffectiveBearing();
+  const radiusKm = Math.max(8, computeTargetKm(state.durationLevel) / 3.6);
+  const coords = [[state.start.lon, state.start.lat]];
+  for (let a = total - 28; a <= total + 28; a += 4) {
+    const pt = destinationPoint(state.start.lat, state.start.lon, radiusKm, a);
+    coords.push([pt.lon, pt.lat]);
+  }
+  coords.push([state.start.lon, state.start.lat]);
+  return {
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [coords] } }],
+  };
+}
+
+// ---------------- MapLibre GL Setup (Free OpenFreeMap) ----------------
+
+const map = new maplibregl.Map({
+  container: 'map',
+  style: FREE_MAP_STYLES[state.mapStyle],
+  center: [state.start.lon, state.start.lat],
+  zoom: 11.2,
+  attributionControl: true,
+});
+
+map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
+
+// Start Pin Marker
+const startEl = document.createElement('div');
+startEl.className = 'rider-pin';
+startEl.textContent = 'S';
+const startMarker = new maplibregl.Marker({ element: startEl, draggable: true, anchor: 'bottom' })
+  .setLngLat([state.start.lon, state.start.lat])
+  .addTo(map);
+
+startMarker.on('dragend', () => {
+  if (state.riding) return;
+  const { lng, lat } = startMarker.getLngLat();
+  state.start = { lat, lon: lng, label: `${lat.toFixed(4)}, ${lng.toFixed(4)}` };
+  els.startInput.value = state.start.label;
+  updateConeLayer();
+  updateStartLabelReverse(lat, lng);
+  fetchRoute();
+});
+
+// Destination Pin Marker
+let endMarker = null;
+function setEndMarker(lat, lon) {
+  if (!endMarker) {
+    const el = document.createElement('div');
+    el.className = 'dest-pin';
+    el.textContent = 'B';
+    endMarker = new maplibregl.Marker({ element: el, draggable: true, anchor: 'center' })
+      .setLngLat([lon, lat])
+      .addTo(map);
+    endMarker.on('dragend', () => {
+      if (state.riding) return;
+      const pos = endMarker.getLngLat();
+      state.end = { lat: pos.lat, lon: pos.lng, label: `${pos.lat.toFixed(4)}, ${pos.lng.toFixed(4)}` };
+      els.endInput.value = state.end.label;
+      fetchRoute();
+    });
+  } else {
+    endMarker.setLngLat([lon, lat]);
+  }
+}
+
+function clearEndMarker() {
+  if (endMarker) {
+    endMarker.remove();
+    endMarker = null;
+  }
+}
+
+// Live Ride Rider Arrow Marker
+let liveRiderMarker = null;
+function ensureLiveRiderMarker(lon, lat) {
+  if (!liveRiderMarker) {
+    const el = document.createElement('div');
+    el.className = 'live-puck';
+    el.innerHTML = `<svg width="40" height="40" viewBox="0 0 40 40">
+      <circle cx="20" cy="20" r="18" fill="#3B82B6" fill-opacity="0.22" />
+      <polygon points="20,4 32,33 20,26 8,33" fill="#2563EB" stroke="#FFFFFF" stroke-width="2.6" stroke-linejoin="round"/>
+    </svg>`;
+    liveRiderMarker = new maplibregl.Marker({
+      element: el,
+      rotationAlignment: 'map',
+      pitchAlignment: 'map',
+    })
+      .setLngLat([lon, lat])
+      .addTo(map);
+  } else {
+    liveRiderMarker.setLngLat([lon, lat]);
+  }
+}
+
+function removeLiveRiderMarker() {
+  if (liveRiderMarker) {
+    liveRiderMarker.remove();
+    liveRiderMarker = null;
+  }
+}
+
+let mapReady = false;
+
+function initMapLayers() {
+  if (map.getSource('compass-cone')) return;
+
+  map.addSource('compass-cone', { type: 'geojson', data: buildCompassConeGeoJSON() });
+  map.addLayer({
+    id: 'compass-cone-fill',
+    type: 'fill',
+    source: 'compass-cone',
+    paint: { 'fill-color': '#3B82B6', 'fill-opacity': 0.11 },
+  });
+  map.addLayer({
+    id: 'compass-cone-line',
+    type: 'line',
+    source: 'compass-cone',
+    paint: { 'line-color': '#3B82B6', 'line-width': 1.5, 'line-dasharray': [4, 3], 'line-opacity': 0.45 },
+  });
+
+  map.addSource('route-full', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'route-casing',
+    type: 'line',
+    source: 'route-full',
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': '#FFFFFF', 'line-width': 9, 'line-opacity': 0.92 },
+  });
+  map.addLayer({
+    id: 'route-solid',
+    type: 'line',
+    source: 'route-full',
+    layout: { 'line-join': 'round', 'line-cap': 'round', visibility: state.showHeatmap ? 'none' : 'visible' },
+    paint: { 'line-color': '#3B82B6', 'line-width': 5.5 },
+  });
+
+  map.addSource('route-segments', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'route-heatmap',
+    type: 'line',
+    source: 'route-segments',
+    layout: { 'line-join': 'round', 'line-cap': 'round', visibility: state.showHeatmap ? 'visible' : 'none' },
+    paint: {
+      'line-width': 5.5,
+      'line-color': [
+        'match',
+        ['get', 'level'],
+        'supercurvy', '#EF4444',
+        'curvy', '#F59E0B',
+        '#3B82B6',
+      ],
+    },
+  });
+
+  map.addSource('route-anchors', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'route-anchors-circle',
+    type: 'circle',
+    source: 'route-anchors',
+    paint: {
+      'circle-radius': 5,
+      'circle-color': '#FFFFFF',
+      'circle-stroke-color': '#3B82B6',
+      'circle-stroke-width': 2.5,
+    },
+  });
+
+  if (state.lastResult) {
+    drawRouteOnMap(state.lastResult, false);
+  }
+}
+
+map.on('load', () => {
+  mapReady = true;
+  initMapLayers();
+  fetchRoute();
+});
+
+map.on('style.load', () => {
+  if (mapReady) initMapLayers();
+});
+
+map.on('dragstart', () => {
+  if (state.riding) {
+    state.followCamera = false;
+  }
+});
+
+map.on('click', (e) => {
+  if (state.riding) return;
+  const { lng, lat } = e.lngLat;
+  if (state.mode === 'ROUNDTRIP') {
+    state.start = { lat, lon: lng, label: `${lat.toFixed(4)}, ${lng.toFixed(4)}` };
+    startMarker.setLngLat([lng, lat]);
+    els.startInput.value = state.start.label;
+    updateConeLayer();
+    updateStartLabelReverse(lat, lng);
+    fetchRoute();
+  } else {
+    state.end = { lat, lon: lng, label: `${lat.toFixed(4)}, ${lng.toFixed(4)}` };
+    els.endInput.value = state.end.label;
+    setEndMarker(lat, lng);
+    fetchRoute();
+  }
+});
+
+function updateConeLayer() {
+  if (!mapReady) return;
+  map.getSource('compass-cone')?.setData(buildCompassConeGeoJSON());
+}
+
+function updateRouteLayerStyle() {
+  if (!mapReady || !map.getLayer('route-heatmap')) return;
+  map.setLayoutProperty('route-heatmap', 'visibility', state.showHeatmap ? 'visible' : 'none');
+  map.setLayoutProperty('route-solid', 'visibility', state.showHeatmap ? 'none' : 'visible');
+}
+
+function drawRouteOnMap(data, shouldFit = true) {
+  if (!mapReady || !data?.route?.coordinates?.length) return;
+  const coords = data.route.coordinates;
+  map.getSource('route-full')?.setData({
+    type: 'Feature',
+    geometry: { type: 'LineString', coordinates: coords },
+  });
+  map.getSource('route-segments')?.setData(data.analysis.segmentsGeoJSON);
+
+  const anchors = (data.route.waypoints || []).slice(1, -1).map((wp, i) => ({
+    type: 'Feature',
+    properties: { idx: i + 1 },
+    geometry: { type: 'Point', coordinates: [wp.lon, wp.lat] },
+  }));
+  map.getSource('route-anchors')?.setData({ type: 'FeatureCollection', features: anchors });
+  updateRouteLayerStyle();
+
+  if (shouldFit) {
+    const bounds = coords.reduce(
+      (b, c) => b.extend(c),
+      new maplibregl.LngLatBounds(coords[0], coords[0])
+    );
+    map.fitBounds(bounds, {
+      padding: { top: 55, bottom: 80, left: 45, right: 45 },
+      duration: 650,
+      maxZoom: 13.5,
+    });
+  }
+}
+
+function clearMapRoute() {
+  if (!mapReady) return;
+  map.getSource('route-full')?.setData({ type: 'FeatureCollection', features: [] });
+  map.getSource('route-segments')?.setData({ type: 'FeatureCollection', features: [] });
+  map.getSource('route-anchors')?.setData({ type: 'FeatureCollection', features: [] });
+  els.statsContent.classList.add('hidden');
+  els.startRideFab.classList.add('hidden');
+  els.cancelFabLabel.textContent = 'Generate';
+  state.lastResult = null;
+}
+
+// ---------------- UI Sync ----------------
+
+function syncUI() {
+  const isRT = state.mode === 'ROUNDTRIP';
+  els.tabRoundtrip.classList.toggle('active', isRT);
+  els.tabDestination.classList.toggle('active', !isRT);
+  els.roundtripSummary.classList.toggle('hidden', !isRT);
+  els.destRow.classList.toggle('hidden', isRT);
+  if (!isRT) els.rtEditor.classList.add('hidden');
+  els.mapHint.textContent = isRT
+    ? 'Click map or drag green pin to relocate Start'
+    : 'Click anywhere on map to set Destination';
+
+  const km = computeTargetKm(state.durationLevel);
+  els.durationPillFill.style.width = `${(state.durationLevel / 8) * 100}%`;
+  els.durationMeta.textContent = `~${km} km · ${state.durationLevel}/8`;
+  els.durationSlider.value = String(state.durationLevel);
+  els.sliderKmLabel.textContent = `${km} km (Level ${state.durationLevel}/8)`;
+
+  const { base, total } = getEffectiveBearing();
+  els.directionDisplay.textContent = DIRECTION_LABELS[state.direction] || state.direction;
+  els.bearingMeta.textContent = `${base}° + ${state.jitter}° = ${total}°`;
+
+  els.compassNeedleWrap.style.transform = `rotate(${total}deg)`;
+  els.compassGrid.querySelectorAll('[data-dir]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.dir === state.direction);
+  });
+
+  const directDisabled = isRT && state.strictCardo;
+  els.pillDirect.disabled = directDisabled;
+  els.pillDirect.classList.toggle('muted-cardo', isRT && state.profile !== 'direct');
+
+  [
+    ['direct', els.pillDirect],
+    ['curvy', els.pillCurvy],
+    ['supercurvy', els.pillSupercurvy],
+  ].forEach(([key, btn]) => {
+    btn.classList.toggle('active', state.profile === key);
+  });
+
+  if (isRT && state.profile === 'direct') {
+    els.infoBanner.textContent =
+      'Direct mode unlocked in Konar so you can compare Straight vs Curvy vs Supercurvy loops.';
+    els.infoBanner.classList.remove('hidden');
+  } else {
+    els.infoBanner.classList.add('hidden');
+  }
+
+  updateConeLayer();
+}
+
+// ---------------- Routing Computation ----------------
+
+let debounceTimer = null;
+function scheduleRouteFetch(delay = 220) {
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(fetchRoute, delay);
+}
+
+async function fetchRoute() {
+  if (state.mode === 'AB' && !state.end) {
+    els.statsContent.classList.add('hidden');
+    els.startRideFab.classList.add('hidden');
+    els.errorBanner.classList.add('hidden');
+    return;
+  }
+
+  const seq = ++state.requestSeq;
+  els.errorBanner.classList.add('hidden');
+  els.loadingIndicator.classList.remove('hidden');
+  els.loadingText.textContent =
+    state.profile === 'supercurvy'
+      ? 'Scoring 3 Supercurvy motorcycle loops...'
+      : state.profile === 'curvy'
+      ? 'Optimizing Curvy motorcycle route...'
+      : 'Calculating Direct route...';
+
+  try {
+    const params = {
+      start: { lat: state.start.lat, lon: state.start.lon },
+      end: state.end ? { lat: state.end.lat, lon: state.end.lon } : undefined,
+      durationLevel: state.durationLevel,
+      direction: state.direction,
+      randomAngle: state.randomAngle,
+      jitter: state.jitter,
+      profile: state.profile,
+      excludes: Array.from(state.excludes),
+    };
+
+    const data =
+      state.mode === 'AB'
+        ? await generatePointToPoint(params)
+        : await generateRoundtrip(params);
+
+    if (seq !== state.requestSeq) return;
+    state.lastResult = data;
+    renderRouteResult(data);
+  } catch (err) {
+    if (seq !== state.requestSeq) return;
+    els.errorBanner.textContent = err.message || 'Failed to compute route.';
+    els.errorBanner.classList.remove('hidden');
+  } finally {
+    if (seq === state.requestSeq) {
+      els.loadingIndicator.classList.add('hidden');
+    }
+  }
+}
+
+function renderRouteResult(data) {
+  const { route, analysis } = data;
+  drawRouteOnMap(data, true);
+
+  els.statDistance.textContent = `${route.distanceKm.toFixed(1)} km`;
+  els.statTarget.textContent = data.mode === 'ROUNDTRIP' ? `Target ${data.targetKm} km` : 'A → B route';
+  els.statDuration.textContent = formatTime(route.durationMin);
+  els.statEngine.textContent = route.engine;
+  els.statCurvature.textContent = `${analysis.curvatureScore}/100`;
+  els.statDegKm.textContent = `${analysis.avgDegPerKm}°/km avg`;
+  els.statHairpins.textContent = `${analysis.hairpinCount} sharp bends · ${Math.round(analysis.overlapRatio * 100)}% overlap`;
+
+  const totalBar = Math.max(0.1, analysis.straightKm + analysis.curvyKm + analysis.supercurvyKm);
+  els.barStraight.style.width = `${(analysis.straightKm / totalBar) * 100}%`;
+  els.barCurvy.style.width = `${(analysis.curvyKm / totalBar) * 100}%`;
+  els.barSuper.style.width = `${(analysis.supercurvyKm / totalBar) * 100}%`;
+  els.lblStraight.textContent = `${analysis.straightKm} km`;
+  els.lblCurvy.textContent = `${analysis.curvyKm} km`;
+  els.lblSuper.textContent = `${analysis.supercurvyKm} km`;
+
+  if (data.adjustedBearingNote) {
+    els.infoBanner.textContent = data.adjustedBearingNote;
+    els.infoBanner.classList.remove('hidden');
+  } else if (route.containsFerry) {
+    els.infoBanner.textContent = 'Heads up: This route includes a ferry crossing.';
+    els.infoBanner.classList.remove('hidden');
+  }
+
+  const steps = route.maneuvers || [];
+  els.turnsCount.textContent = `${steps.length} steps`;
+  els.turnsList.innerHTML = steps
+    .map(
+      (s) =>
+        `<li>${escapeHtml(s.instruction || 'Continue')}<span class="turn-dist">${s.distanceKm > 0 ? `${s.distanceKm} km` : ''}</span></li>`
+    )
+    .join('');
+
+  els.inspectorJson.textContent = JSON.stringify(
+    {
+      routingParameters: data.equivalentSpec,
+      telemetry: {
+        mapStyle: `OpenFreeMap (${state.mapStyle})`,
+        engine: route.engine,
+        candidatesEvaluated: data.candidatesEvaluated,
+        actualDistanceKm: route.distanceKm,
+        durationMin: route.durationMin,
+        curvatureScore: analysis.curvatureScore,
+        avgDegPerKm: analysis.avgDegPerKm,
+        hairpinCount: analysis.hairpinCount,
+        overlapRatio: analysis.overlapRatio,
+      },
+    },
+    null,
+    2
+  );
+
+  els.statsContent.classList.remove('hidden');
+  els.startRideFab.classList.remove('hidden');
+  els.cancelFabLabel.textContent = 'Cancel';
+}
+
+// ---------------- LIVE START RIDE COCKPIT ----------------
+
+function speakInstruction(text) {
+  if (!state.voiceEnabled || !('speechSynthesis' in window) || !text) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.rate = 1.02;
+    utter.lang = 'en-US';
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // ignore speech errors
+  }
+}
+
+function getTurnArrowSvg(maneuverType = 8) {
+  // Valhalla maneuver types: 14/15/16 left, 9/10/11 right, 12/13 uturn, 26/27 roundabout, 4/5/6 arrive
+  if ([14, 15, 16, 19, 21].includes(maneuverType)) {
+    return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 19v-7a3 3 0 0 0-3-3H5"/><polyline points="9 5 5 9 9 13"/></svg>`;
+  }
+  if ([9, 10, 11, 18, 20].includes(maneuverType)) {
+    return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19v-7a3 3 0 0 1 3-3h8"/><polyline points="15 5 19 9 15 13"/></svg>`;
+  }
+  if ([12, 13].includes(maneuverType)) {
+    return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`;
+  }
+  if ([4, 5, 6].includes(maneuverType)) {
+    return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>`;
+  }
+  return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>`;
+}
+
+function updateRidePosition(lat, lon, headingDeg, speedKmh, nearestIdxHint = null) {
+  if (!state.riding || !state.lastResult) return;
+  const coords = state.lastResult.route.coordinates;
+  const cumDist = state.lastResult.analysis.cumDistKm;
+  const totalKm = cumDist[cumDist.length - 1] || state.lastResult.route.distanceKm || 1;
+  const maneuvers = state.lastResult.route.maneuvers || [];
+
+  // Find closest point along route polyline using a forward sliding window
+  // (prevents closed roundtrip loops from snapping to the finish when starting!)
+  let bestIdx = nearestIdxHint ?? state.lastRouteIdx;
+  if (nearestIdxHint === null) {
+    const winBack = 10;
+    const winFwd = Math.max(45, Math.floor(coords.length * 0.18));
+    const minI = Math.max(0, state.lastRouteIdx - winBack);
+    const maxI = Math.min(coords.length - 1, state.lastRouteIdx + winFwd);
+    let bestD = Infinity;
+    for (let i = minI; i <= maxI; i++) {
+      const d = haversineKm(lat, lon, coords[i][1], coords[i][0]);
+      if (d < bestD) {
+        bestD = d;
+        bestIdx = i;
+      }
+    }
+  }
+  state.lastRouteIdx = bestIdx;
+
+  const coveredKm = cumDist[bestIdx] || 0;
+  const remainKm = Math.max(0, totalKm - coveredKm);
+  const progressPct = Math.min(100, Math.max(0, (coveredKm / totalKm) * 100));
+
+  // Derive heading from next polyline point if GPS heading missing
+  let heading = headingDeg;
+  if (typeof heading !== 'number' || Number.isNaN(heading)) {
+    const nextPt = coords[Math.min(coords.length - 1, bestIdx + 2)];
+    heading = bearingBetween(lat, lon, nextPt[1], nextPt[0]);
+  }
+
+  // Update live rider puck
+  ensureLiveRiderMarker(lon, lat);
+  liveRiderMarker.setRotation(heading);
+
+  // Follow camera in 3D heading-up cockpit perspective
+  if (state.followCamera) {
+    map.easeTo({
+      center: [lon, lat],
+      bearing: heading,
+      pitch: 56,
+      zoom: 15.8,
+      duration: 500,
+      essential: true,
+    });
+  }
+
+  // Find upcoming maneuver
+  let nextStepIdx = maneuvers.findIndex((m, idx) => idx > 0 && (m.shapeIndex ?? 0) > bestIdx);
+  if (nextStepIdx === -1) nextStepIdx = Math.max(0, maneuvers.length - 1);
+  const step = maneuvers[nextStepIdx] || { instruction: 'Follow route', type: 8, shapeIndex: coords.length - 1 };
+  const distToTurnKm = Math.max(0, (cumDist[step.shapeIndex] ?? totalKm) - coveredKm);
+
+  els.navArrowBox.innerHTML = getTurnArrowSvg(step.type);
+  els.navStepDist.textContent = formatStepDist(distToTurnKm);
+  els.navInstruction.textContent = step.instruction || 'Continue on route';
+
+  if (nextStepIdx !== state.lastSpokenStep && distToTurnKm < 0.65) {
+    state.lastSpokenStep = nextStepIdx;
+    speakInstruction(`In ${formatStepDist(distToTurnKm)}, ${step.instruction}`);
+  }
+
+  // Update HUD telemetry
+  els.hudSpeed.textContent = String(Math.max(0, Math.round(speedKmh || 0)));
+  els.hudRemainKm.textContent = `${remainKm.toFixed(1)} km`;
+  const estSpeed = speedKmh > 15 ? speedKmh : Math.max(40, (totalKm / Math.max(10, state.lastResult.route.durationMin)) * 60);
+  els.hudRemainTime.textContent = formatTime((remainKm / estSpeed) * 60);
+  els.rideProgressFill.style.width = `${progressPct.toFixed(1)}%`;
+}
+
+async function requestWakeLock() {
+  try {
+    if ('wakeLock' in navigator) {
+      state.wakeLock = await navigator.wakeLock.request('screen');
+    }
+  } catch {
+    // Wake Lock optional
+  }
+}
+
+function releaseWakeLock() {
+  if (state.wakeLock) {
+    state.wakeLock.release().catch(() => {});
+    state.wakeLock = null;
+  }
+}
+
+function startRide() {
+  if (!state.lastResult?.route?.coordinates?.length) return;
+  state.riding = true;
+  state.followCamera = true;
+  state.simulating = false;
+  state.lastRouteIdx = 0;
+  state.lastSpokenStep = -1;
+  state.rideStartMs = Date.now();
+
+  document.body.classList.add('riding-mode');
+  els.rideNavBanner.classList.remove('hidden');
+  els.rideHud.classList.remove('hidden');
+  els.hudSimBtn.classList.remove('active');
+  els.navTrackingBadge.textContent = 'GPS';
+  els.navTrackingBadge.classList.remove('sim');
+
+  // Resize map to fill full viewport
+  setTimeout(() => map.resize(), 60);
+  updateConeLayer();
+  requestWakeLock();
+
+  const coords = state.lastResult.route.coordinates;
+  const initBrng = bearingBetween(coords[0][1], coords[0][0], coords[Math.min(3, coords.length - 1)][1], coords[Math.min(3, coords.length - 1)][0]);
+  updateRidePosition(coords[0][1], coords[0][0], initBrng, 0, 0);
+
+  const firstInstr = state.lastResult.route.maneuvers?.[0]?.instruction || 'Starting your Konar roundtrip ride.';
+  speakInstruction(`Ride started. ${firstInstr}`);
+
+  // Start elapsed clock
+  els.hudElapsed.textContent = '00:00';
+  clearInterval(state.elapsedTimer);
+  state.elapsedTimer = setInterval(() => {
+    els.hudElapsed.textContent = formatElapsed(Date.now() - state.rideStartMs);
+  }, 1000);
+
+  // Start live GPS tracking
+  startGpsWatch();
+}
+
+function startGpsWatch() {
+  stopSimulation();
+  if (state.watchId !== null && 'geolocation' in navigator) {
+    navigator.geolocation.clearWatch(state.watchId);
+    state.watchId = null;
+  }
+  if (!('geolocation' in navigator)) return;
+  state.watchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      if (!state.riding || state.simulating) return;
+      const { latitude, longitude, heading, speed } = pos.coords;
+      const speedKmh = typeof speed === 'number' && speed >= 0 ? speed * 3.6 : 0;
+      updateRidePosition(latitude, longitude, heading, speedKmh, null);
+    },
+    (err) => {
+      console.warn('[Konar GPS]', err.message);
+    },
+    { enableHighAccuracy: true, maximumAge: 1500, timeout: 10000 }
+  );
+}
+
+function toggleSimulation() {
+  if (!state.riding || !state.lastResult) return;
+  if (state.simulating) {
+    stopSimulation();
+    els.hudSimBtn.classList.remove('active');
+    els.navTrackingBadge.textContent = 'GPS';
+    els.navTrackingBadge.classList.remove('sim');
+    startGpsWatch();
+    return;
+  }
+
+  state.simulating = true;
+  state.followCamera = true;
+  state.simIdx = 0;
+  els.hudSimBtn.classList.add('active');
+  els.navTrackingBadge.textContent = 'SIM';
+  els.navTrackingBadge.classList.add('sim');
+
+  const coords = state.lastResult.route.coordinates;
+  const stepJump = Math.max(1, Math.floor(coords.length / 180));
+
+  state.simTimer = setInterval(() => {
+    if (!state.riding || !state.simulating) return;
+    if (state.simIdx >= coords.length - 1) {
+      els.navInstruction.textContent = 'Roundtrip complete! Welcome back.';
+      els.navStepDist.textContent = '0 m';
+      els.hudSpeed.textContent = '0';
+      speakInstruction('Roundtrip complete. Welcome back.');
+      stopSimulation();
+      return;
+    }
+    const curr = coords[state.simIdx];
+    const nextIdx = Math.min(coords.length - 1, state.simIdx + stepJump);
+    const next = coords[nextIdx];
+    const brng = bearingBetween(curr[1], curr[0], next[1], next[0]);
+    const simSpeed = 62 + Math.round(Math.sin(state.simIdx * 0.25) * 14);
+    updateRidePosition(curr[1], curr[0], brng, simSpeed, state.simIdx);
+    state.simIdx = nextIdx;
+  }, 550);
+}
+
+function stopSimulation() {
+  state.simulating = false;
+  if (state.simTimer) {
+    clearInterval(state.simTimer);
+    state.simTimer = null;
+  }
+}
+
+function endRide() {
+  state.riding = false;
+  stopSimulation();
+  if (state.watchId !== null && 'geolocation' in navigator) {
+    navigator.geolocation.clearWatch(state.watchId);
+    state.watchId = null;
+  }
+  clearInterval(state.elapsedTimer);
+  releaseWakeLock();
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  removeLiveRiderMarker();
+
+  document.body.classList.remove('riding-mode');
+  els.rideNavBanner.classList.add('hidden');
+  els.rideHud.classList.add('hidden');
+
+  map.easeTo({ pitch: 0, bearing: 0, duration: 450 });
+  setTimeout(() => {
+    map.resize();
+    updateConeLayer();
+    if (state.lastResult) drawRouteOnMap(state.lastResult, true);
+  }, 120);
+}
+
+// ---------------- Geocoding UI ----------------
+
+async function updateStartLabelReverse(lat, lon) {
+  const name = await reverseGeocode(lat, lon);
+  if (name) {
+    state.start.label = name;
+    els.startInput.value = name;
+  }
+}
+
+function wireSearchInput(inputEl, resultsEl, onPick) {
+  let timer = null;
+  inputEl.addEventListener('input', () => {
+    const q = inputEl.value.trim();
+    clearTimeout(timer);
+    if (q.length < 3) {
+      resultsEl.classList.add('hidden');
+      return;
+    }
+    timer = setTimeout(async () => {
+      try {
+        const items = await searchPlaces(q);
+        if (!items.length) {
+          resultsEl.classList.add('hidden');
+          return;
+        }
+        resultsEl.innerHTML = items
+          .map((it, idx) => `<div class="search-item" data-idx="${idx}">${escapeHtml(it.displayName)}</div>`)
+          .join('');
+        resultsEl.classList.remove('hidden');
+        resultsEl.querySelectorAll('.search-item').forEach((el) => {
+          el.addEventListener('click', () => {
+            const picked = items[Number(el.dataset.idx)];
+            onPick(picked);
+            resultsEl.classList.add('hidden');
+          });
+        });
+      } catch {
+        resultsEl.classList.add('hidden');
+      }
+    }, 320);
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!resultsEl.contains(e.target) && e.target !== inputEl) {
+      resultsEl.classList.add('hidden');
+    }
+  });
+}
+
+wireSearchInput(els.startInput, els.startResults, (loc) => {
+  state.start = { lat: loc.lat, lon: loc.lon, label: loc.label };
+  els.startInput.value = loc.label;
+  startMarker.setLngLat([loc.lon, loc.lat]);
+  map.flyTo({ center: [loc.lon, loc.lat], zoom: 11 });
+  updateConeLayer();
+  fetchRoute();
+});
+
+wireSearchInput(els.endInput, els.endResults, (loc) => {
+  state.end = { lat: loc.lat, lon: loc.lon, label: loc.label };
+  els.endInput.value = loc.label;
+  setEndMarker(loc.lat, loc.lon);
+  fetchRoute();
+});
+
+// ---------------- GPX Export ----------------
+
+function exportGPX() {
+  if (!state.lastResult?.route?.coordinates?.length) return;
+  const coords = state.lastResult.route.coordinates;
+  const name = `Konar_${state.profile}_${state.direction}_${state.lastResult.route.distanceKm}km`;
+  const trkpts = coords
+    .map(([lon, lat]) => `      <trkpt lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}"></trkpt>`)
+    .join('\n');
+  const gpx = `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="Konar PWA" xmlns="http://www.topografix.com/GPX/1/1">
+  <metadata>
+    <name>${name}</name>
+    <time>${new Date().toISOString()}</time>
+  </metadata>
+  <trk>
+    <name>${name}</name>
+    <trkseg>
+${trkpts}
+    </trkseg>
+  </trk>
+</gpx>`;
+
+  const blob = new Blob([gpx], { type: 'application/gpx+xml' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${name}.gpx`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ---------------- Event Listeners ----------------
+
+function setMode(mode) {
+  state.mode = mode;
+  if (mode === 'ROUNDTRIP') {
+    clearEndMarker();
+    if (state.strictCardo && state.profile === 'direct') {
+      state.profile = 'curvy';
+    }
+  }
+  syncUI();
+  fetchRoute();
+}
+
+els.tabDestination.addEventListener('click', () => setMode('AB'));
+els.tabRoundtrip.addEventListener('click', () => setMode('ROUNDTRIP'));
+
+function toggleRtEditor() {
+  const closed = els.rtEditor.classList.toggle('hidden');
+  els.durationTrigger.classList.toggle('open', !closed);
+  els.directionTrigger.classList.toggle('open', !closed);
+}
+
+els.durationTrigger.addEventListener('click', toggleRtEditor);
+els.directionTrigger.addEventListener('click', toggleRtEditor);
+els.closeRtEditor.addEventListener('click', () => {
+  els.rtEditor.classList.add('hidden');
+  els.durationTrigger.classList.remove('open');
+  els.directionTrigger.classList.remove('open');
+});
+
+els.durationSlider.addEventListener('input', (e) => {
+  state.durationLevel = Number(e.target.value);
+  syncUI();
+  scheduleRouteFetch(260);
+});
+
+els.compassGrid.querySelectorAll('[data-dir]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const dir = btn.dataset.dir;
+    state.direction = dir;
+    if (dir === 'Random') state.randomAngle = Math.floor(Math.random() * 315);
+    state.jitter = Math.floor(Math.random() * 20);
+    syncUI();
+    scheduleRouteFetch(160);
+  });
+});
+
+[
+  ['direct', els.pillDirect],
+  ['curvy', els.pillCurvy],
+  ['supercurvy', els.pillSupercurvy],
+].forEach(([key, btn]) => {
+  btn.addEventListener('click', () => {
+    if (btn.disabled) return;
+    state.profile = key;
+    syncUI();
+    fetchRoute();
+  });
+});
+
+els.gpsBtn.addEventListener('click', () => {
+  if (!navigator.geolocation) {
+    alert('Geolocation is not supported by your browser.');
+    return;
+  }
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const { latitude: lat, longitude: lon } = pos.coords;
+      state.start = { lat, lon, label: 'Current Location' };
+      els.startInput.value = 'Current Location';
+      startMarker.setLngLat([lon, lat]);
+      map.flyTo({ center: [lon, lat], zoom: 11.5 });
+      updateStartLabelReverse(lat, lon);
+      updateConeLayer();
+      fetchRoute();
+    },
+    (err) => alert(`Could not get GPS location: ${err.message}`)
+  );
+});
+
+els.shuffleBtn.addEventListener('click', () => {
+  state.jitter = Math.floor(Math.random() * 20);
+  if (state.direction === 'Random') state.randomAngle = Math.floor(Math.random() * 315);
+  syncUI();
+  fetchRoute();
+});
+
+els.exportGpxBtn.addEventListener('click', exportGPX);
+
+els.cancelFab.addEventListener('click', () => {
+  if (state.lastResult) clearMapRoute();
+  else fetchRoute();
+});
+
+// Start Ride & Cockpit buttons
+els.startRideBtn.addEventListener('click', startRide);
+els.startRideFab.addEventListener('click', startRide);
+els.endRideBtn.addEventListener('click', endRide);
+els.hudSimBtn.addEventListener('click', toggleSimulation);
+els.hudRecenterBtn.addEventListener('click', () => {
+  state.followCamera = true;
+});
+els.navVoiceBtn.addEventListener('click', () => {
+  state.voiceEnabled = !state.voiceEnabled;
+  els.navVoiceBtn.classList.toggle('active', state.voiceEnabled);
+  if (!state.voiceEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
+});
+
+// Settings Modal
+els.settingsFab.addEventListener('click', () => els.settingsModal.classList.remove('hidden'));
+els.closeSettingsBtn.addEventListener('click', () => els.settingsModal.classList.add('hidden'));
+els.settingsModal.addEventListener('click', (e) => {
+  if (e.target === els.settingsModal) els.settingsModal.classList.add('hidden');
+});
+
+// Free Map Style Switcher
+els.mapStyleGrid.querySelectorAll('.style-chip').forEach((chip) => {
+  chip.addEventListener('click', () => {
+    const styleKey = chip.dataset.style;
+    if (!FREE_MAP_STYLES[styleKey] || styleKey === state.mapStyle) return;
+    state.mapStyle = styleKey;
+    els.mapStyleGrid.querySelectorAll('.style-chip').forEach((c) => c.classList.toggle('active', c === chip));
+    map.setStyle(FREE_MAP_STYLES[styleKey]);
+  });
+});
+
+function wireExcludeCheckbox(checkbox, key) {
+  checkbox.addEventListener('change', () => {
+    if (checkbox.checked) state.excludes.add(key);
+    else state.excludes.delete(key);
+    fetchRoute();
+  });
+}
+wireExcludeCheckbox(els.optMotorway, 'motorway');
+wireExcludeCheckbox(els.optToll, 'toll');
+wireExcludeCheckbox(els.optFerry, 'ferry');
+
+els.optHeatmap.addEventListener('change', () => {
+  state.showHeatmap = els.optHeatmap.checked;
+  updateRouteLayerStyle();
+});
+
+els.optCone.addEventListener('change', () => {
+  state.showCone = els.optCone.checked;
+  updateConeLayer();
+});
+
+els.optStrictCardo.addEventListener('change', () => {
+  state.strictCardo = els.optStrictCardo.checked;
+  if (state.strictCardo && state.mode === 'ROUNDTRIP' && state.profile === 'direct') {
+    state.profile = 'curvy';
+    fetchRoute();
+  }
+  syncUI();
+});
+
+els.openInspectorBtn.addEventListener('click', () => els.inspectorModal.classList.remove('hidden'));
+els.closeInspectorBtn.addEventListener('click', () => els.inspectorModal.classList.add('hidden'));
+els.inspectorModal.addEventListener('click', (e) => {
+  if (e.target === els.inspectorModal) els.inspectorModal.classList.add('hidden');
+});
+
+syncUI();

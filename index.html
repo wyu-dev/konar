@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#3B82B6" />
+  <meta name="description" content="Konar — Motorcycle Roundtrip & Curvy Route Planner PWA with live turn-by-turn ride mode powered by free OpenStreetMap APIs." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Konar" />
+  <title>Konar — Motorcycle Curvy Roundtrip</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Planner Panel (auto-hidden when Live Ride Mode is active) -->
+    <aside class="planner-panel" id="plannerPanel">
+      <!-- Brand Header -->
+      <header class="brand-bar">
+        <div class="brand-left">
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5 19c0-5 5-4 5-9s5-4 5-5" />
+              <polyline points="13 3 16 5 14 8" />
+              <circle cx="5" cy="19" r="2.2" fill="#22C55E" stroke="#FFFFFF" stroke-width="1.4" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-title">Konar</h1>
+            <span class="brand-sub">Curvy Motorcycle Roundtrip</span>
+          </div>
+        </div>
+        <div class="brand-actions">
+          <button class="install-pill hidden" id="installPwaBtn" title="Install Konar as an app">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Install</span>
+          </button>
+          <button class="re-badge-btn" id="openInspectorBtn" title="Inspect routing parameters">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <polyline points="16 18 22 12 16 6"></polyline>
+              <polyline points="8 6 2 12 8 18"></polyline>
+            </svg>
+            <span>Params</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Mode Tabs: Destination | Roundtrip -->
+      <nav class="mode-tabs" role="tablist">
+        <button class="mode-tab" data-mode="AB" id="tabDestination" role="tab" aria-selected="false">
+          Destination
+        </button>
+        <button class="mode-tab active" data-mode="ROUNDTRIP" id="tabRoundtrip" role="tab" aria-selected="true">
+          Roundtrip
+        </button>
+      </nav>
+
+      <!-- Location Inputs -->
+      <section class="location-section">
+        <div class="location-row">
+          <span class="pin-icon pin-start" aria-hidden="true">
+            <svg width="18" height="22" viewBox="0 0 20 24" fill="currentColor">
+              <path d="M10 0C4.48 0 0 4.48 0 10c0 7.5 10 14 10 14s10-6.5 10-14C20 4.48 15.52 0 10 0zm0 13.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/>
+            </svg>
+          </span>
+          <div class="search-wrap">
+            <input
+              type="text"
+              id="startInput"
+              class="location-input"
+              value="Current Location (Sungai Karang, Kuantan)"
+              placeholder="Search start location or tap map..."
+              autocomplete="off"
+            />
+            <div class="search-results hidden" id="startResults"></div>
+          </div>
+          <button class="icon-btn" id="gpsBtn" title="Use my current GPS location">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M12 2v3m0 14v3M2 12h3m14 0h3"></path>
+              <circle cx="12" cy="12" r="7"></circle>
+            </svg>
+          </button>
+        </div>
+
+        <div class="location-row hidden" id="destRow">
+          <span class="pin-icon pin-end" aria-hidden="true">
+            <svg width="18" height="22" viewBox="0 0 20 24" fill="currentColor">
+              <path d="M10 0C4.48 0 0 4.48 0 10c0 7.5 10 14 10 14s10-6.5 10-14C20 4.48 15.52 0 10 0zm0 13.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/>
+            </svg>
+          </span>
+          <div class="search-wrap">
+            <input
+              type="text"
+              id="endInput"
+              class="location-input"
+              placeholder="Tap map or search destination..."
+              autocomplete="off"
+            />
+            <div class="search-results hidden" id="endResults"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Roundtrip Controls Summary: Duration | Direction -->
+      <section class="roundtrip-summary" id="roundtripSummary">
+        <button class="rt-summary-card" id="durationTrigger" type="button" title="Adjust roundtrip duration & distance">
+          <div class="duration-pill-track">
+            <div class="duration-pill-fill" id="durationPillFill" style="width: 50%"></div>
+          </div>
+          <span class="rt-summary-label">Duration</span>
+          <span class="rt-summary-meta" id="durationMeta">~175 km · 4/8</span>
+        </button>
+
+        <div class="rt-divider"></div>
+
+        <button class="rt-summary-card" id="directionTrigger" type="button" title="Choose compass direction">
+          <span class="rt-direction-value" id="directionDisplay">North</span>
+          <span class="rt-summary-label">Direction</span>
+          <span class="rt-summary-meta" id="bearingMeta">0° + jitter</span>
+        </button>
+      </section>
+
+      <!-- Expandable Roundtrip Settings Editor -->
+      <section class="rt-editor hidden" id="rtEditor">
+        <div class="rt-editor-header">
+          <span>Roundtrip Settings</span>
+          <button class="text-btn" id="closeRtEditor" type="button">Done</button>
+        </div>
+
+        <div class="slider-block">
+          <div class="slider-top">
+            <label for="durationSlider">Target Loop Distance</label>
+            <strong id="sliderKmLabel">175 km (Level 4/8)</strong>
+          </div>
+          <input type="range" id="durationSlider" min="1" max="8" step="1" value="4" />
+          <div class="slider-ticks">
+            <span>Short (43 km)</span>
+            <span>Medium (175 km)</span>
+            <span>Long (350 km)</span>
+          </div>
+        </div>
+
+        <div class="compass-block">
+          <div class="compass-header">
+            <span>Compass Direction</span>
+            <span class="compass-hint">Tap center for Random</span>
+          </div>
+          <div class="compass-grid" id="compassGrid">
+            <button type="button" class="compass-btn" data-dir="NorthWest">NW</button>
+            <button type="button" class="compass-btn active" data-dir="North">N</button>
+            <button type="button" class="compass-btn" data-dir="NorthEast">NE</button>
+            <button type="button" class="compass-btn" data-dir="West">W</button>
+            <button type="button" class="compass-center" data-dir="Random" id="compassRandomBtn" title="Random Direction">
+              <div class="needle-wrap" id="compassNeedleWrap">
+                <svg class="compass-needle" viewBox="0 0 64 64" width="44" height="44">
+                  <polygon points="32,6 39,32 32,27 25,32" fill="#E84C1C" />
+                  <polygon points="32,58 39,32 32,37 25,32" fill="#94A3B8" />
+                  <circle cx="32" cy="32" r="4.5" fill="#1E293B" stroke="#FFFFFF" stroke-width="2" />
+                </svg>
+              </div>
+              <span class="random-tag">R</span>
+            </button>
+            <button type="button" class="compass-btn" data-dir="East">E</button>
+            <button type="button" class="compass-btn" data-dir="SouthWest">SW</button>
+            <button type="button" class="compass-btn" data-dir="South">S</button>
+            <button type="button" class="compass-btn" data-dir="SouthEast">SE</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Route Type Selector Pills: Direct | Curvy | Supercurvy -->
+      <section class="profile-pills" role="radiogroup" aria-label="Route Type">
+        <button type="button" class="profile-pill" data-profile="direct" id="pillDirect">
+          <svg class="pill-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="4" y1="12" x2="20" y2="12"></line>
+            <polyline points="14 6 20 12 14 18"></polyline>
+          </svg>
+          <span>Direct</span>
+        </button>
+        <button type="button" class="profile-pill active" data-profile="curvy" id="pillCurvy">
+          <svg class="pill-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 19v-5a4 4 0 0 1 4-4h9"></path>
+            <polyline points="14 6 19 10 14 14"></polyline>
+          </svg>
+          <span>Curvy</span>
+        </button>
+        <button type="button" class="profile-pill" data-profile="supercurvy" id="pillSupercurvy">
+          <svg class="pill-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 19c0-3 4-3 4-6s-4-3-4-6 4-3 8-3h5"></path>
+            <polyline points="15 1 19 4 15 7"></polyline>
+          </svg>
+          <span>Supercurvy</span>
+        </button>
+      </section>
+
+      <div class="info-banner hidden" id="infoBanner"></div>
+
+      <!-- Route Results & Telemetry Card -->
+      <section class="route-stats-panel" id="routeStatsPanel">
+        <div class="loading-row hidden" id="loadingIndicator">
+          <div class="spinner"></div>
+          <span id="loadingText">Calculating curvy motorcycle loop...</span>
+        </div>
+
+        <div class="error-row hidden" id="errorBanner"></div>
+
+        <div id="statsContent" class="hidden">
+          <!-- Primary Start Ride CTA -->
+          <button type="button" class="start-ride-btn" id="startRideBtn">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
+            </svg>
+            <span>Start Ride</span>
+          </button>
+
+          <!-- Primary Metrics -->
+          <div class="metrics-grid">
+            <div class="metric-card">
+              <span class="metric-label">Distance</span>
+              <strong class="metric-value" id="statDistance">--</strong>
+              <span class="metric-sub" id="statTarget">Target --</span>
+            </div>
+            <div class="metric-card">
+              <span class="metric-label">Ride Time</span>
+              <strong class="metric-value" id="statDuration">--</strong>
+              <span class="metric-sub" id="statEngine">--</span>
+            </div>
+            <div class="metric-card metric-highlight">
+              <span class="metric-label">Twistiness</span>
+              <strong class="metric-value" id="statCurvature">--</strong>
+              <span class="metric-sub" id="statDegKm">-- °/km</span>
+            </div>
+          </div>
+
+          <!-- Curvature Breakdown Bar -->
+          <div class="curv-breakdown">
+            <div class="curv-bar-header">
+              <span>Road Character</span>
+              <span id="statHairpins">0 sharp bends</span>
+            </div>
+            <div class="curv-bar-track">
+              <div class="curv-seg seg-straight" id="barStraight" style="width: 40%"></div>
+              <div class="curv-seg seg-curvy" id="barCurvy" style="width: 40%"></div>
+              <div class="curv-seg seg-super" id="barSuper" style="width: 20%"></div>
+            </div>
+            <div class="curv-legend">
+              <span><i class="dot dot-straight"></i>Straight <b id="lblStraight">0 km</b></span>
+              <span><i class="dot dot-curvy"></i>Curvy <b id="lblCurvy">0 km</b></span>
+              <span><i class="dot dot-super"></i>Twisties <b id="lblSuper">0 km</b></span>
+            </div>
+          </div>
+
+          <!-- Secondary Actions Row -->
+          <div class="route-actions">
+            <button type="button" class="action-btn action-secondary" id="shuffleBtn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+              </svg>
+              <span>New Loop</span>
+            </button>
+            <button type="button" class="action-btn action-secondary" id="exportGpxBtn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              <span>Export GPX</span>
+            </button>
+          </div>
+
+          <!-- Turn-by-Turn Accordion -->
+          <details class="turns-accordion" id="turnsAccordion">
+            <summary>
+              <span>Turn-by-Turn Directions</span>
+              <span class="turns-count" id="turnsCount">0 steps</span>
+            </summary>
+            <ol class="turns-list" id="turnsList"></ol>
+          </details>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Interactive Free Map Stage -->
+    <main class="map-stage">
+      <div id="map"></div>
+
+      <!-- Planner Hint -->
+      <div class="map-floating-hint" id="mapHint">
+        Click map or drag green pin to relocate Start
+      </div>
+
+      <!-- LIVE RIDE COCKPIT: Top Turn-by-Turn Banner -->
+      <div class="ride-nav-banner hidden" id="rideNavBanner">
+        <div class="nav-arrow-box" id="navArrowBox" aria-hidden="true">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="19" x2="12" y2="5"></line>
+            <polyline points="5 12 12 5 19 12"></polyline>
+          </svg>
+        </div>
+        <div class="nav-text-wrap">
+          <div class="nav-dist-row">
+            <strong id="navStepDist">-- m</strong>
+            <span class="nav-mode-chip" id="navTrackingBadge">GPS</span>
+          </div>
+          <div class="nav-instruction" id="navInstruction">Head out along route...</div>
+        </div>
+        <button type="button" class="nav-voice-btn active" id="navVoiceBtn" title="Toggle Voice Guidance">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+        </button>
+      </div>
+
+      <!-- LIVE RIDE COCKPIT: Bottom Telemetry HUD -->
+      <div class="ride-hud hidden" id="rideHud">
+        <div class="ride-progress-track">
+          <div class="ride-progress-fill" id="rideProgressFill" style="width: 0%"></div>
+        </div>
+        <div class="ride-hud-grid">
+          <div class="hud-speed-box">
+            <strong id="hudSpeed">0</strong>
+            <span>km/h</span>
+          </div>
+          <div class="hud-stats">
+            <div class="hud-stat-item">
+              <strong id="hudRemainKm">-- km</strong>
+              <span>Remaining</span>
+            </div>
+            <div class="hud-stat-item">
+              <strong id="hudRemainTime">-- min</strong>
+              <span>ETA</span>
+            </div>
+            <div class="hud-stat-item">
+              <strong id="hudElapsed">00:00</strong>
+              <span>Elapsed</span>
+            </div>
+          </div>
+          <div class="hud-controls">
+            <button type="button" class="hud-mini-btn" id="hudRecenterBtn" title="Recenter on rider">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <circle cx="12" cy="12" r="3"></circle>
+                <path d="M12 2v3m0 14v3M2 12h3m14 0h3"></path>
+              </svg>
+            </button>
+            <button type="button" class="hud-mini-btn" id="hudSimBtn" title="Toggle Demo Ride Simulation">
+              Sim
+            </button>
+            <button type="button" class="hud-stop-btn" id="endRideBtn">
+              End Ride
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Planner Floating Bottom-Left: Cancel + Start Ride FABs -->
+      <div class="map-bottom-left" id="plannerBottomLeft">
+        <button type="button" class="cancel-fab" id="cancelFab">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+          <span id="cancelFabLabel">Cancel</span>
+        </button>
+
+        <button type="button" class="start-fab hidden" id="startRideFab">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="3 11 22 2 13 21 11 13 3 11"></polygon>
+          </svg>
+          <span>Start Ride</span>
+        </button>
+      </div>
+
+      <!-- Planner Floating Bottom-Right: Settings Gear FAB -->
+      <div class="map-bottom-right" id="plannerBottomRight">
+        <button type="button" class="gear-fab" id="settingsFab" title="Routing & Map Settings">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2z"/>
+          </svg>
+        </button>
+      </div>
+    </main>
+  </div>
+
+  <!-- Routing & Free Map Settings Modal -->
+  <div class="modal-backdrop hidden" id="settingsModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Konar Settings</h2>
+        <button class="icon-btn" id="closeSettingsBtn" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-group-label">Free Map Style (No API Key)</div>
+        <div class="map-style-grid" id="mapStyleGrid">
+          <button type="button" class="style-chip active" data-style="liberty">Liberty</button>
+          <button type="button" class="style-chip" data-style="bright">Bright</button>
+          <button type="button" class="style-chip" data-style="positron">Positron</button>
+          <button type="button" class="style-chip" data-style="osm">OSM Classic</button>
+        </div>
+
+        <div class="setting-group-label" style="margin-top: 16px;">Route Avoidance</div>
+        <label class="toggle-row">
+          <div>
+            <strong>Avoid Motorways</strong>
+            <small>Exclude highways / expressways (<code>motorway</code>)</small>
+          </div>
+          <input type="checkbox" id="optMotorway" />
+        </label>
+        <label class="toggle-row">
+          <div>
+            <strong>Avoid Tolls</strong>
+            <small>Prefer toll-free roads (<code>toll</code>)</small>
+          </div>
+          <input type="checkbox" id="optToll" />
+        </label>
+        <label class="toggle-row">
+          <div>
+            <strong>Avoid Ferries</strong>
+            <small>Enabled by default (<code>allow_ferry=false</code>)</small>
+          </div>
+          <input type="checkbox" id="optFerry" checked />
+        </label>
+
+        <div class="setting-group-label" style="margin-top: 16px;">Visuals &amp; Behavior</div>
+        <label class="toggle-row">
+          <div>
+            <strong>Curvature Heatmap Colors</strong>
+            <small>Color-code Straight (blue), Curvy (amber), Twisties (red)</small>
+          </div>
+          <input type="checkbox" id="optHeatmap" checked />
+        </label>
+        <label class="toggle-row">
+          <div>
+            <strong>Show Compass Sector Cone</strong>
+            <small>Visualize selected bearing direction wedge on map</small>
+          </div>
+          <input type="checkbox" id="optCone" checked />
+        </label>
+        <label class="toggle-row">
+          <div>
+            <strong>Strict Roundtrip Curvy Mode</strong>
+            <small>Auto-switch Direct → Curvy in Roundtrip mode</small>
+          </div>
+          <input type="checkbox" id="optStrictCardo" />
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Routing Parameters Inspector Modal -->
+  <div class="modal-backdrop hidden" id="inspectorModal">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <h2>Konar — Routing Parameters &amp; Free APIs</h2>
+        <button class="icon-btn" id="closeInspectorBtn" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="spec-intro">
+          Konar runs 100% client-side as a PWA using free OpenStreetMap APIs: <strong>OpenFreeMap</strong> tiles, <strong>Valhalla Motorcycle</strong> routing (+ <strong>OSRM</strong> fallback), and <strong>Photon</strong> geocoding.
+        </p>
+        <pre class="code-box" id="inspectorJson">{}</pre>
+        <div class="spec-grid">
+          <div class="spec-item">
+            <h4>Duration Formula</h4>
+            <p><code>roundtrip_distance = floor(350 × level / 8)</code> km<br/>Levels 1–8 → 43, 87, 131, 175, 218, 262, 306, 350 km</p>
+          </div>
+          <div class="spec-item">
+            <h4>Bearing + Anti-Repeat Jitter</h4>
+            <p><code>bearing = baseAngle + Random(0..19)</code><br/>Random direction uses <code>Random(0..314) + jitter</code></p>
+          </div>
+          <div class="spec-item">
+            <h4>Weighting Profiles</h4>
+            <p>Direct: <code>fastest</code> · Curvy: <code>curvature</code> · Supercurvy: <code>super_curvature</code></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

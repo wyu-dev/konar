@@ -1,0 +1,12 @@
+{
+  "name": "konar",
+  "version": "1.0.0",
+  "description": "Konar — Motorcycle Roundtrip & Curvy Route Planner PWA (Free OpenStreetMap + Valhalla Motorcycle)",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

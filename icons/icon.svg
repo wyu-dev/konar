@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3B82B6"/>
+      <stop offset="100%" stop-color="#1E4E75"/>
+    </linearGradient>
+    <linearGradient id="road" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="65%" stop-color="#FDE68A"/>
+      <stop offset="100%" stop-color="#FB923C"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- Curvy S-bend road emblem -->
+  <path d="M138 392 C138 310, 290 326, 290 250 C290 176, 178 190, 198 124 C210 86, 296 92, 354 128"
+        fill="none" stroke="url(#road)" stroke-width="46" stroke-linecap="round"/>
+  <!-- Arrowhead -->
+  <path d="M320 82 L392 134 L318 168" fill="none" stroke="#FFFFFF" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Start dot -->
+  <circle cx="138" cy="392" r="32" fill="#22C55E" stroke="#FFFFFF" stroke-width="14"/>
+</svg>
