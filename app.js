@@ -61,6 +61,12 @@ const state = {
   lastRouteIdx: 0,
   lastSpokenStep: -1,
   wakeLock: null,
+
+  // High-accuracy GPS locator state
+  locateWatchId: null,
+  locateStopTimer: null,
+  gpsAccuracyMeters: null,
+  bestLiveGpsAcc: Infinity,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -74,6 +80,7 @@ const els = {
   endResults: $('endResults'),
   destRow: $('destRow'),
   gpsBtn: $('gpsBtn'),
+  gpsStatusRow: $('gpsStatusRow'),
   roundtripSummary: $('roundtripSummary'),
   durationTrigger: $('durationTrigger'),
   directionTrigger: $('directionTrigger'),
@@ -248,6 +255,9 @@ const startMarker = new maplibregl.Marker({ element: startEl, draggable: true, a
 
 startMarker.on('dragend', () => {
   if (state.riding) return;
+  stopLocateWatch();
+  updateGpsAccuracyCircle(0, 0, 0);
+  setGpsStatus('', '');
   const { lng, lat } = startMarker.getLngLat();
   state.start = { lat, lon: lng, label: `${lat.toFixed(4)}, ${lng.toFixed(4)}` };
   els.startInput.value = state.start.label;
@@ -380,6 +390,21 @@ function initMapLayers() {
     },
   });
 
+  // GPS accuracy radius circle
+  map.addSource('gps-accuracy', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'gps-accuracy-fill',
+    type: 'fill',
+    source: 'gps-accuracy',
+    paint: { 'fill-color': '#2563EB', 'fill-opacity': 0.14 },
+  });
+  map.addLayer({
+    id: 'gps-accuracy-line',
+    type: 'line',
+    source: 'gps-accuracy',
+    paint: { 'line-color': '#2563EB', 'line-width': 1.5, 'line-opacity': 0.5 },
+  });
+
   if (state.lastResult) {
     drawRouteOnMap(state.lastResult, false);
   }
@@ -388,7 +413,8 @@ function initMapLayers() {
 map.on('load', () => {
   mapReady = true;
   initMapLayers();
-  fetchRoute();
+  // Auto-detect user's high-accuracy GPS on launch; fallback to default Kuantan route if unavailable
+  locateUserHighAccuracy({ auto: true });
 });
 
 map.on('style.load', () => {
@@ -405,6 +431,9 @@ map.on('click', (e) => {
   if (state.riding) return;
   const { lng, lat } = e.lngLat;
   if (state.mode === 'ROUNDTRIP') {
+    stopLocateWatch();
+    updateGpsAccuracyCircle(0, 0, 0);
+    setGpsStatus('', '');
     state.start = { lat, lon: lng, label: `${lat.toFixed(4)}, ${lng.toFixed(4)}` };
     startMarker.setLngLat([lng, lat]);
     els.startInput.value = state.start.label;
@@ -422,6 +451,164 @@ map.on('click', (e) => {
 function updateConeLayer() {
   if (!mapReady) return;
   map.getSource('compass-cone')?.setData(buildCompassConeGeoJSON());
+}
+
+function updateGpsAccuracyCircle(lat, lon, accuracyMeters) {
+  if (!mapReady) return;
+  const src = map.getSource('gps-accuracy');
+  if (!src) return;
+  if (!accuracyMeters || accuracyMeters <= 0 || accuracyMeters > 5000) {
+    src.setData({ type: 'FeatureCollection', features: [] });
+    return;
+  }
+  const radiusKm = Math.max(0.01, accuracyMeters / 1000);
+  const ring = [];
+  for (let a = 0; a <= 360; a += 12) {
+    const pt = destinationPoint(lat, lon, radiusKm, a);
+    ring.push([pt.lon, pt.lat]);
+  }
+  src.setData({
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [ring] } }],
+  });
+}
+
+function setGpsStatus(text, tone = '') {
+  if (!text) {
+    els.gpsStatusRow.classList.add('hidden');
+    els.gpsStatusRow.textContent = '';
+    els.gpsStatusRow.className = 'gps-status-row hidden';
+    return;
+  }
+  els.gpsStatusRow.textContent = text;
+  els.gpsStatusRow.className = `gps-status-row ${tone}`.trim();
+}
+
+function stopLocateWatch() {
+  if (state.locateWatchId !== null && 'geolocation' in navigator) {
+    navigator.geolocation.clearWatch(state.locateWatchId);
+    state.locateWatchId = null;
+  }
+  if (state.locateStopTimer) {
+    clearTimeout(state.locateStopTimer);
+    state.locateStopTimer = null;
+  }
+  els.gpsBtn.classList.remove('locating');
+}
+
+function formatAccuracy(meters) {
+  if (meters >= 1000) return `${(meters / 1000).toFixed(1)} km`;
+  return `${Math.round(meters)} m`;
+}
+
+// High-accuracy progressive GPS lock: watches multiple readings with enableHighAccuracy:true
+// and maximumAge:0 so coarse Wi-Fi/cell fixes refine down to true satellite GPS (±5–20m).
+function locateUserHighAccuracy({ auto = false } = {}) {
+  if (!('geolocation' in navigator)) {
+    if (auto) {
+      fetchRoute();
+    } else {
+      setGpsStatus('Geolocation not supported by this browser.', 'err');
+    }
+    return;
+  }
+
+  stopLocateWatch();
+  els.gpsBtn.classList.add('locating');
+  setGpsStatus('Detecting high-accuracy GPS location...', '');
+
+  let bestAcc = Infinity;
+  let bestCoords = null;
+  let hasFetchedInitial = false;
+  let userMovedManually = false;
+
+  const applyFix = (lat, lon, acc, isFinal = false) => {
+    state.gpsAccuracyMeters = acc;
+    state.start = { lat, lon, label: `${lat.toFixed(5)}, ${lon.toFixed(5)}` };
+    startMarker.setLngLat([lon, lat]);
+    updateGpsAccuracyCircle(lat, lon, acc);
+    updateConeLayer();
+
+    const zoomTarget = acc <= 50 ? 15 : acc <= 250 ? 13.5 : 12;
+    map.flyTo({ center: [lon, lat], zoom: zoomTarget, duration: 700 });
+    updateStartLabelReverse(lat, lon);
+
+    const accTxt = formatAccuracy(acc);
+    if (!isFinal) {
+      setGpsStatus(`Refining GPS lock... (±${accTxt})`, '');
+    } else if (acc <= 50) {
+      setGpsStatus(`GPS locked accurately (±${accTxt})`, 'good');
+    } else if (acc <= 300) {
+      setGpsStatus(`Location detected (±${accTxt})`, '');
+    } else {
+      setGpsStatus(
+        `Low accuracy (±${accTxt} — Wi-Fi/IP estimate). Enable phone Precise Location or drag green pin.`,
+        'warn'
+      );
+    }
+
+    if (isFinal || !hasFetchedInitial) {
+      hasFetchedInitial = true;
+      scheduleRouteFetch(isFinal ? 120 : 600);
+    }
+  };
+
+  const finishLock = () => {
+    stopLocateWatch();
+    if (bestCoords && !userMovedManually) {
+      applyFix(bestCoords.latitude, bestCoords.longitude, bestAcc, true);
+    } else if (auto && !hasFetchedInitial) {
+      setGpsStatus('', '');
+      fetchRoute();
+    }
+  };
+
+  // Refine up to 8 seconds for satellite lock, or stop early once <= 20m accuracy is achieved
+  state.locateStopTimer = setTimeout(finishLock, 8000);
+
+  state.locateWatchId = navigator.geolocation.watchPosition(
+    (pos) => {
+      const { latitude, longitude, accuracy } = pos.coords;
+      const acc = typeof accuracy === 'number' && accuracy > 0 ? accuracy : 9999;
+
+      // Keep only the first fix or strictly more accurate fixes
+      if (acc < bestAcc || !bestCoords) {
+        bestAcc = acc;
+        bestCoords = { latitude, longitude };
+        if (acc <= 20) {
+          stopLocateWatch();
+          applyFix(latitude, longitude, acc, true);
+        } else {
+          applyFix(latitude, longitude, acc, false);
+        }
+      }
+    },
+    (err) => {
+      stopLocateWatch();
+      if (auto) {
+        setGpsStatus(
+          err.code === 1
+            ? 'Location permission denied — tap GPS icon or click map to set Start.'
+            : 'Using default Start — tap GPS icon or click map to set your location.',
+          'warn'
+        );
+        if (!state.lastResult) fetchRoute();
+      } else {
+        const msg =
+          err.code === 1
+            ? 'Location permission blocked. Please allow Precise Location in browser settings.'
+            : err.code === 2
+            ? 'GPS signal unavailable. Move outdoors or drag the green pin on map.'
+            : 'GPS timed out. Try again or tap your exact spot on the map.';
+        setGpsStatus(msg, 'err');
+      }
+    },
+    {
+      enableHighAccuracy: true,
+      maximumAge: 0,
+      timeout: 18000,
+    }
+  );
 }
 
 function updateRouteLayerStyle() {
@@ -806,6 +993,8 @@ function startRide() {
 
 function startGpsWatch() {
   stopSimulation();
+  stopLocateWatch();
+  state.bestLiveGpsAcc = Infinity;
   if (state.watchId !== null && 'geolocation' in navigator) {
     navigator.geolocation.clearWatch(state.watchId);
     state.watchId = null;
@@ -814,14 +1003,19 @@ function startGpsWatch() {
   state.watchId = navigator.geolocation.watchPosition(
     (pos) => {
       if (!state.riding || state.simulating) return;
-      const { latitude, longitude, heading, speed } = pos.coords;
+      const { latitude, longitude, heading, speed, accuracy } = pos.coords;
+      const acc = typeof accuracy === 'number' && accuracy > 0 ? accuracy : 999;
+      // Ignore noisy coarse jumps once a high-accuracy GPS fix is active
+      if (state.bestLiveGpsAcc <= 35 && acc > 100) return;
+      if (acc < state.bestLiveGpsAcc) state.bestLiveGpsAcc = acc;
+      updateGpsAccuracyCircle(latitude, longitude, acc);
       const speedKmh = typeof speed === 'number' && speed >= 0 ? speed * 3.6 : 0;
       updateRidePosition(latitude, longitude, heading, speedKmh, null);
     },
     (err) => {
       console.warn('[Konar GPS]', err.message);
     },
-    { enableHighAccuracy: true, maximumAge: 1500, timeout: 10000 }
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
   );
 }
 
@@ -949,6 +1143,9 @@ function wireSearchInput(inputEl, resultsEl, onPick) {
 }
 
 wireSearchInput(els.startInput, els.startResults, (loc) => {
+  stopLocateWatch();
+  updateGpsAccuracyCircle(0, 0, 0);
+  setGpsStatus('', '');
   state.start = { lat: loc.lat, lon: loc.lon, label: loc.label };
   els.startInput.value = loc.label;
   startMarker.setLngLat([loc.lon, loc.lat]);
@@ -1058,23 +1255,7 @@ els.compassGrid.querySelectorAll('[data-dir]').forEach((btn) => {
 });
 
 els.gpsBtn.addEventListener('click', () => {
-  if (!navigator.geolocation) {
-    alert('Geolocation is not supported by your browser.');
-    return;
-  }
-  navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      const { latitude: lat, longitude: lon } = pos.coords;
-      state.start = { lat, lon, label: 'Current Location' };
-      els.startInput.value = 'Current Location';
-      startMarker.setLngLat([lon, lat]);
-      map.flyTo({ center: [lon, lat], zoom: 11.5 });
-      updateStartLabelReverse(lat, lon);
-      updateConeLayer();
-      fetchRoute();
-    },
-    (err) => alert(`Could not get GPS location: ${err.message}`)
-  );
+  locateUserHighAccuracy({ auto: false });
 });
 
 els.shuffleBtn.addEventListener('click', () => {

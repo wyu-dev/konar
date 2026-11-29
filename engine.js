@@ -645,6 +645,25 @@ export async function searchPlaces(query) {
 }
 
 export async function reverseGeocode(lat, lon) {
+  // Prefer Nominatim zoom=18 for street/taman/kampung precision, fallback to Photon
+  try {
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1`
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const a = data?.address || {};
+      const primary = a.road || a.neighbourhood || a.suburb || a.village || a.hamlet || a.residential || data?.name;
+      const secondary = a.suburb !== primary && a.suburb
+        ? a.suburb
+        : (a.town || a.city || a.municipality || a.county || a.state);
+      const label = [primary, secondary].filter(Boolean).join(', ');
+      if (label) return label;
+    }
+  } catch {
+    // fallback to Photon below
+  }
+
   try {
     const res = await fetch(
       `https://photon.komoot.io/reverse?lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}`
@@ -653,7 +672,7 @@ export async function reverseGeocode(lat, lon) {
     const data = await res.json();
     const p = data?.features?.[0]?.properties;
     if (!p) return null;
-    return [p.name || p.street, p.city || p.town || p.village || p.county].filter(Boolean).join(', ') || null;
+    return [p.street || p.name, p.district || p.city || p.town || p.village || p.county].filter(Boolean).join(', ') || null;
   } catch {
     return null;
   }
