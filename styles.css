@@ -925,6 +925,28 @@ body.panel-collapsed .mobile-panel-toggle svg {
   animation: rerouteBlink 0.9s ease-in-out infinite;
 }
 
+.nav-wake-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.66rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: #94A3B8;
+  cursor: pointer;
+}
+
+.nav-wake-chip.active {
+  background: rgba(250, 204, 21, 0.22);
+  border-color: rgba(250, 204, 21, 0.5);
+  color: #FDE047;
+}
+
 .nav-reroute-chip.updated {
   background: #22C55E;
   color: #052E16;

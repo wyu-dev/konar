@@ -47,6 +47,7 @@ const state = {
   showHeatmap: true,
   showCone: true,
   autoReroute: true,
+  keepScreenOn: true,
   strictCardo: false,
   lastResult: null,
   requestSeq: 0,
@@ -64,6 +65,9 @@ const state = {
   lastRouteIdx: 0,
   lastSpokenStep: -1,
   wakeLock: null,
+  wakeFallbackVideo: null,
+  wakeFallbackTimer: null,
+  wakeActiveMode: null, // 'wakelock' | 'video' | null
 
   // Rerouting state machine
   rerouting: false,
@@ -145,6 +149,7 @@ const els = {
   optToll: $('optToll'),
   optFerry: $('optFerry'),
   optAutoReroute: $('optAutoReroute'),
+  optKeepScreenOn: $('optKeepScreenOn'),
   optHeatmap: $('optHeatmap'),
   optCone: $('optCone'),
   optStrictCardo: $('optStrictCardo'),
@@ -158,6 +163,8 @@ const els = {
   navArrowBox: $('navArrowBox'),
   navStepDist: $('navStepDist'),
   navTrackingBadge: $('navTrackingBadge'),
+  navWakeBadge: $('navWakeBadge'),
+  navWakeText: $('navWakeText'),
   navRerouteBadge: $('navRerouteBadge'),
   navInstruction: $('navInstruction'),
   navVoiceBtn: $('navVoiceBtn'),
@@ -1086,22 +1093,151 @@ function updateRidePosition(lat, lon, headingDeg, speedKmh, nearestIdxHint = nul
   els.rideProgressFill.style.width = `${progressPct.toFixed(1)}%`;
 }
 
-async function requestWakeLock() {
+// ---------------- Dual-Layer Screen Always-On Manager ----------------
+
+function updateWakeBadgeUI() {
+  const on = Boolean(state.keepScreenOn && state.wakeActiveMode);
+  els.navWakeBadge.classList.toggle('active', on);
+  els.navWakeText.textContent = on ? 'Awake' : 'Sleep';
+}
+
+function startNoSleepVideoFallback() {
+  if (state.wakeFallbackVideo) return true;
   try {
-    if ('wakeLock' in navigator) {
-      state.wakeLock = await navigator.wakeLock.request('screen');
+    const canvas = document.createElement('canvas');
+    canvas.width = 16;
+    canvas.height = 16;
+    const ctx = canvas.getContext('2d');
+    let tick = 0;
+    const drawFrame = () => {
+      if (!ctx) return;
+      ctx.fillStyle = tick % 2 === 0 ? '#000001' : '#000002';
+      ctx.fillRect(0, 0, 16, 16);
+      tick++;
+    };
+    drawFrame();
+    if (typeof canvas.captureStream !== 'function') return false;
+    const stream = canvas.captureStream(1);
+    const video = document.createElement('video');
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    video.muted = true;
+    video.loop = true;
+    video.autoplay = true;
+    video.srcObject = stream;
+    video.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0.001;pointer-events:none;bottom:0;left:0;';
+    document.body.appendChild(video);
+
+    const playPromise = video.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {});
     }
+
+    state.wakeFallbackVideo = video;
+    state.wakeFallbackTimer = setInterval(drawFrame, 1000);
+    return true;
   } catch {
-    // Wake Lock optional
+    return false;
   }
+}
+
+function stopNoSleepVideoFallback() {
+  if (state.wakeFallbackTimer) {
+    clearInterval(state.wakeFallbackTimer);
+    state.wakeFallbackTimer = null;
+  }
+  if (state.wakeFallbackVideo) {
+    try {
+      const stream = state.wakeFallbackVideo.srcObject;
+      if (stream && typeof stream.getTracks === 'function') {
+        stream.getTracks().forEach((t) => t.stop());
+      }
+      state.wakeFallbackVideo.pause();
+      state.wakeFallbackVideo.remove();
+    } catch {
+      // ignore cleanup error
+    }
+    state.wakeFallbackVideo = null;
+  }
+}
+
+async function requestWakeLock() {
+  if (!state.keepScreenOn || !state.riding) {
+    releaseWakeLock();
+    return;
+  }
+
+  // Primary: Native W3C Screen Wake Lock API (Chrome Android, Safari iOS 16.4+, Edge, Firefox)
+  if ('wakeLock' in navigator) {
+    try {
+      if (!state.wakeLock || state.wakeLock.released) {
+        const sentinel = await navigator.wakeLock.request('screen');
+        state.wakeLock = sentinel;
+        state.wakeActiveMode = 'wakelock';
+        stopNoSleepVideoFallback();
+        updateWakeBadgeUI();
+
+        sentinel.addEventListener('release', () => {
+          if (state.wakeLock === sentinel) state.wakeLock = null;
+          if (state.riding && state.keepScreenOn && document.visibilityState === 'visible') {
+            // Re-acquire automatically if OS temporarily dropped wake lock
+            setTimeout(() => {
+              if (state.riding && state.keepScreenOn && document.visibilityState === 'visible') {
+                requestWakeLock();
+              }
+            }, 400);
+          } else if (!state.wakeFallbackVideo) {
+            state.wakeActiveMode = null;
+            updateWakeBadgeUI();
+          }
+        });
+        return;
+      } else {
+        state.wakeActiveMode = 'wakelock';
+        updateWakeBadgeUI();
+        return;
+      }
+    } catch {
+      // Fall through to silent video fallback if Wake Lock was rejected/unavailable
+    }
+  }
+
+  // Secondary fallback: silent 1fps canvas video stream (keeps screen awake on older iOS / WebViews)
+  if (startNoSleepVideoFallback()) {
+    state.wakeActiveMode = 'video';
+  } else {
+    state.wakeActiveMode = null;
+  }
+  updateWakeBadgeUI();
 }
 
 function releaseWakeLock() {
   if (state.wakeLock) {
-    state.wakeLock.release().catch(() => {});
+    const s = state.wakeLock;
     state.wakeLock = null;
+    s.release().catch(() => {});
   }
+  stopNoSleepVideoFallback();
+  state.wakeActiveMode = null;
+  updateWakeBadgeUI();
 }
+
+// Automatically re-acquire Screen Wake Lock whenever rider returns to the Konar tab/PWA
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.riding && state.keepScreenOn) {
+    requestWakeLock();
+  }
+});
+window.addEventListener('focus', () => {
+  if (state.riding && state.keepScreenOn) {
+    requestWakeLock();
+  }
+});
+window.addEventListener('pageshow', () => {
+  if (state.riding && state.keepScreenOn) {
+    requestWakeLock();
+  }
+});
 
 function startRide() {
   if (!state.lastResult?.route?.coordinates?.length) return;
@@ -1470,6 +1606,12 @@ els.navVoiceBtn.addEventListener('click', () => {
   els.navVoiceBtn.classList.toggle('active', state.voiceEnabled);
   if (!state.voiceEnabled && 'speechSynthesis' in window) window.speechSynthesis.cancel();
 });
+els.navWakeBadge.addEventListener('click', () => {
+  state.keepScreenOn = !state.keepScreenOn;
+  els.optKeepScreenOn.checked = state.keepScreenOn;
+  if (state.keepScreenOn) requestWakeLock();
+  else releaseWakeLock();
+});
 
 // Mobile Full-Map / Planner Collapse Toggle
 els.mobilePanelToggle.addEventListener('click', () => {
@@ -1525,6 +1667,14 @@ els.optAutoReroute.addEventListener('change', () => {
   if (!state.autoReroute) {
     state.offRouteHits = 0;
     showRerouteBadge('', false);
+  }
+});
+
+els.optKeepScreenOn.addEventListener('change', () => {
+  state.keepScreenOn = els.optKeepScreenOn.checked;
+  if (state.riding) {
+    if (state.keepScreenOn) requestWakeLock();
+    else releaseWakeLock();
   }
 });
 
