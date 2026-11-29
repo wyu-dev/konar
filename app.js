@@ -64,6 +64,9 @@ const state = {
   simIdx: 0,
   lastRouteIdx: 0,
   lastSpokenStep: -1,
+  lastSpokenStage: 0, // 0=none, 1=500m, 2=150m, 3=now
+  activeStepIdx: 0,
+  landscapeLocked: false,
   wakeLock: null,
   wakeFallbackVideo: null,
   wakeFallbackTimer: null,
@@ -153,13 +156,17 @@ const els = {
   optHeatmap: $('optHeatmap'),
   optCone: $('optCone'),
   optStrictCardo: $('optStrictCardo'),
+  rotateScreenBtn: $('rotateScreenBtn'),
+  rotateBtnLabel: $('rotateBtnLabel'),
   openInspectorBtn: $('openInspectorBtn'),
   inspectorModal: $('inspectorModal'),
   closeInspectorBtn: $('closeInspectorBtn'),
   inspectorJson: $('inspectorJson'),
+  konarToast: $('konarToast'),
 
   // Ride Cockpit elements
   rideNavBanner: $('rideNavBanner'),
+  navBannerToggle: $('navBannerToggle'),
   navArrowBox: $('navArrowBox'),
   navStepDist: $('navStepDist'),
   navTrackingBadge: $('navTrackingBadge'),
@@ -168,6 +175,13 @@ const els = {
   navRerouteBadge: $('navRerouteBadge'),
   navInstruction: $('navInstruction'),
   navVoiceBtn: $('navVoiceBtn'),
+  navThenStrip: $('navThenStrip'),
+  navThenArrow: $('navThenArrow'),
+  navThenText: $('navThenText'),
+  navThenChevron: $('navThenChevron'),
+  rideTurnsDrawer: $('rideTurnsDrawer'),
+  rideTurnsList: $('rideTurnsList'),
+  closeRideTurnsBtn: $('closeRideTurnsBtn'),
   rideHud: $('rideHud'),
   rideProgressFill: $('rideProgressFill'),
   hudSpeed: $('hudSpeed'),
@@ -175,6 +189,8 @@ const els = {
   hudRemainTime: $('hudRemainTime'),
   hudElapsed: $('hudElapsed'),
   hudRecenterBtn: $('hudRecenterBtn'),
+  hudStepsBtn: $('hudStepsBtn'),
+  hudRotateBtn: $('hudRotateBtn'),
   hudRerouteBtn: $('hudRerouteBtn'),
   hudSimBtn: $('hudSimBtn'),
   endRideBtn: $('endRideBtn'),
@@ -426,6 +442,32 @@ function initMapLayers() {
     type: 'line',
     source: 'gps-accuracy',
     paint: { 'line-color': '#2563EB', 'line-width': 1.5, 'line-opacity': 0.5 },
+  });
+
+  // Next Turn highlight ring during Turn-by-Turn Ride Mode
+  map.addSource('next-turn-point', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({
+    id: 'next-turn-outer',
+    type: 'circle',
+    source: 'next-turn-point',
+    paint: {
+      'circle-radius': 14,
+      'circle-color': '#F59E0B',
+      'circle-opacity': 0.28,
+      'circle-stroke-color': '#F59E0B',
+      'circle-stroke-width': 2.5,
+    },
+  });
+  map.addLayer({
+    id: 'next-turn-inner',
+    type: 'circle',
+    source: 'next-turn-point',
+    paint: {
+      'circle-radius': 6,
+      'circle-color': '#FFFFFF',
+      'circle-stroke-color': '#E84C1C',
+      'circle-stroke-width': 3,
+    },
   });
 
   if (state.lastResult) {
@@ -865,21 +907,165 @@ function speakInstruction(text) {
   }
 }
 
-function getTurnArrowSvg(maneuverType = 8) {
-  // Valhalla maneuver types: 14/15/16 left, 9/10/11 right, 12/13 uturn, 26/27 roundabout, 4/5/6 arrive
-  if ([14, 15, 16, 19, 21].includes(maneuverType)) {
-    return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 19v-7a3 3 0 0 0-3-3H5"/><polyline points="9 5 5 9 9 13"/></svg>`;
+function getTurnArrowSvg(maneuverType = 8, size = 32) {
+  // Valhalla/OSRM maneuver types:
+  // 14 sharp left, 15 left, 16 slight left, 9 slight right, 10 right, 11 sharp right,
+  // 12/13 uturn, 26/27 roundabout, 4/5/6 arrive
+  if (maneuverType === 14) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 19V7l-10 9"/><polyline points="7 11 7 16 12 16"/></svg>`;
   }
-  if ([9, 10, 11, 18, 20].includes(maneuverType)) {
-    return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19v-7a3 3 0 0 1 3-3h8"/><polyline points="15 5 19 9 15 13"/></svg>`;
+  if ([15, 19, 21].includes(maneuverType)) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 19v-7a3 3 0 0 0-3-3H5"/><polyline points="9 5 5 9 9 13"/></svg>`;
+  }
+  if (maneuverType === 16) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 19v-5l-7-8"/><polyline points="13 6 8 6 8 11"/></svg>`;
+  }
+  if (maneuverType === 11) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 19V7l10 9"/><polyline points="17 11 17 16 12 16"/></svg>`;
+  }
+  if ([10, 18, 20].includes(maneuverType)) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 19v-7a3 3 0 0 1 3-3h8"/><polyline points="15 5 19 9 15 13"/></svg>`;
+  }
+  if (maneuverType === 9) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 19v-5l7-8"/><polyline points="11 6 16 6 16 11"/></svg>`;
   }
   if ([12, 13].includes(maneuverType)) {
-    return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`;
+  }
+  if ([26, 27].includes(maneuverType)) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><path d="M12 20v-3"/><path d="M15.5 8.5L20 4"/><polyline points="16 4 20 4 20 8"/></svg>`;
   }
   if ([4, 5, 6].includes(maneuverType)) {
-    return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><polyline points="9 12 11 14 15 10"/></svg>`;
   }
-  return `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>`;
+}
+
+let toastTimer = null;
+function showToast(msg, ms = 3200) {
+  if (!els.konarToast) return;
+  clearTimeout(toastTimer);
+  els.konarToast.textContent = msg;
+  els.konarToast.classList.remove('hidden');
+  toastTimer = setTimeout(() => {
+    els.konarToast.classList.add('hidden');
+  }, ms);
+}
+
+function updateNextTurnMarker(coord) {
+  if (!mapReady) return;
+  const src = map.getSource('next-turn-point');
+  if (!src) return;
+  if (!coord || !state.riding) {
+    src.setData({ type: 'FeatureCollection', features: [] });
+    return;
+  }
+  src.setData({
+    type: 'FeatureCollection',
+    features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: coord } }],
+  });
+}
+
+function renderRideTurnsGuide(activeIdx = 0) {
+  const maneuvers = state.lastResult?.route?.maneuvers || [];
+  state.activeStepIdx = activeIdx;
+  if (!maneuvers.length) {
+    els.rideTurnsList.innerHTML = '';
+    return;
+  }
+  els.rideTurnsList.innerHTML = maneuvers
+    .map((m, idx) => {
+      const cls = idx === activeIdx ? 'active' : idx < activeIdx ? 'done' : '';
+      const distLabel = m.distanceKm > 0 ? formatStepDist(m.distanceKm) : idx === maneuvers.length - 1 ? 'Finish' : '';
+      return `<li class="ride-turn-item ${cls}" data-step-idx="${idx}">
+        <span class="ride-turn-icon">${getTurnArrowSvg(m.type, 16)}</span>
+        <span class="ride-turn-body">${escapeHtml(m.instruction || 'Continue')}</span>
+        <span class="ride-turn-meta">${distLabel}</span>
+      </li>`;
+    })
+    .join('');
+
+  els.rideTurnsList.querySelectorAll('.ride-turn-item').forEach((el) => {
+    el.addEventListener('click', () => {
+      const idx = Number(el.dataset.stepIdx);
+      const m = maneuvers[idx];
+      if (m?.location) {
+        state.followCamera = false;
+        map.easeTo({ center: m.location, zoom: 16, pitch: 40, duration: 500 });
+        els.rideTurnsDrawer.classList.add('hidden');
+        els.navThenChevron.textContent = '▾';
+      }
+    });
+  });
+
+  if (!els.rideTurnsDrawer.classList.contains('hidden')) {
+    const activeEl = els.rideTurnsList.querySelector('.ride-turn-item.active');
+    if (activeEl) activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+}
+
+function toggleRideTurnsDrawer(forceState = null) {
+  const shouldOpen = forceState !== null ? forceState : els.rideTurnsDrawer.classList.contains('hidden');
+  els.rideTurnsDrawer.classList.toggle('hidden', !shouldOpen);
+  els.hudStepsBtn.classList.toggle('active', shouldOpen);
+  els.navThenChevron.textContent = shouldOpen ? '▴' : '▾';
+  if (shouldOpen) {
+    renderRideTurnsGuide(state.activeStepIdx);
+  }
+}
+
+// ---------------- Screen Rotation & Landscape Control ----------------
+
+function unlockAutoRotate() {
+  try {
+    if (screen.orientation && typeof screen.orientation.unlock === 'function') {
+      screen.orientation.unlock();
+    }
+  } catch {
+    // ignore if browser restricts unlock
+  }
+}
+
+async function toggleLandscapeOrientation() {
+  const isCurrentlyLandscape = window.innerWidth > window.innerHeight;
+  try {
+    if (!state.landscapeLocked && !isCurrentlyLandscape) {
+      // Request fullscreen first (required by Chrome Android to allow screen.orientation.lock)
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen().catch(() => {});
+      }
+      if (screen.orientation && typeof screen.orientation.lock === 'function') {
+        await screen.orientation.lock('landscape');
+        state.landscapeLocked = true;
+        els.rotateBtnLabel.textContent = 'Portrait';
+        els.hudRotateBtn.classList.add('active');
+        showToast('Landscape mode enabled');
+        setTimeout(() => map.resize(), 250);
+        return;
+      }
+    } else if (state.landscapeLocked) {
+      unlockAutoRotate();
+      if (document.fullscreenElement && document.exitFullscreen) {
+        await document.exitFullscreen().catch(() => {});
+      }
+      state.landscapeLocked = false;
+      els.rotateBtnLabel.textContent = 'Rotate';
+      els.hudRotateBtn.classList.remove('active');
+      showToast('Auto-rotate restored');
+      setTimeout(() => map.resize(), 250);
+      return;
+    }
+  } catch {
+    // Fallback below (e.g. iOS Safari or desktop browser)
+  }
+
+  unlockAutoRotate();
+  showToast(
+    isCurrentlyLandscape
+      ? 'Turn phone upright to return to Portrait (ensure phone Auto-Rotate is ON).'
+      : 'Turn phone sideways for Landscape (ensure phone Auto-Rotate is ON; reinstall PWA if icon was added earlier).',
+    4200
+  );
 }
 
 const OFF_ROUTE_METERS = 55;
@@ -964,6 +1150,7 @@ async function triggerReroute(lat, lon, headingDeg, { manual = false } = {}) {
     drawRouteOnMap(newResult, false);
     const steps = newResult.route.maneuvers || [];
     els.turnsCount.textContent = `${steps.length} steps`;
+    renderRideTurnsGuide(0);
 
     showRerouteBadge('Updated', true);
     setTimeout(() => {
@@ -1068,21 +1255,55 @@ function updateRidePosition(lat, lon, headingDeg, speedKmh, nearestIdxHint = nul
     }
   }
 
-  // Find upcoming maneuver
+  // Find upcoming maneuver (with accurate shapeIndex on both Valhalla & OSRM)
   let nextStepIdx = maneuvers.findIndex((m, idx) => idx > 0 && (m.shapeIndex ?? 0) > bestIdx);
   if (nextStepIdx === -1) nextStepIdx = Math.max(0, maneuvers.length - 1);
   const step = maneuvers[nextStepIdx] || { instruction: 'Follow route', type: 8, shapeIndex: coords.length - 1 };
   const distToTurnKm = Math.max(0, (cumDist[step.shapeIndex] ?? totalKm) - coveredKm);
 
-  els.navArrowBox.innerHTML = getTurnArrowSvg(step.type);
+  els.navArrowBox.innerHTML = getTurnArrowSvg(step.type, 32);
   els.navStepDist.textContent = formatStepDist(distToTurnKm);
   if (!state.rerouting) {
     els.navInstruction.textContent = step.instruction || 'Continue on route';
   }
 
-  if (!state.rerouting && nextStepIdx !== state.lastSpokenStep && distToTurnKm < 0.65) {
-    state.lastSpokenStep = nextStepIdx;
-    speakInstruction(`In ${formatStepDist(distToTurnKm)}, ${step.instruction}`);
+  // Highlight upcoming turn intersection on map
+  const turnCoord = step.location || coords[step.shapeIndex] || null;
+  updateNextTurnMarker(turnCoord);
+
+  // Update "THEN" next-turn preview strip
+  const afterStep = maneuvers[nextStepIdx + 1];
+  if (afterStep) {
+    els.navThenArrow.innerHTML = getTurnArrowSvg(afterStep.type, 16);
+    const legGapKm = Math.max(0, (cumDist[afterStep.shapeIndex] ?? totalKm) - (cumDist[step.shapeIndex] ?? coveredKm));
+    els.navThenText.textContent = `${afterStep.instruction}${legGapKm > 0.05 ? ` · ${formatStepDist(legGapKm)}` : ''}`;
+    els.navThenStrip.classList.remove('hidden');
+  } else {
+    els.navThenStrip.classList.add('hidden');
+  }
+
+  // Refresh active step highlight in the Turn-by-Turn Guide drawer if step changed
+  if (nextStepIdx !== state.activeStepIdx) {
+    renderRideTurnsGuide(nextStepIdx);
+  }
+
+  // 3-Stage Voice Guidance (500m, 150m, and 40m "Now")
+  if (!state.rerouting && step.instruction) {
+    if (nextStepIdx !== state.lastSpokenStep) {
+      state.lastSpokenStep = nextStepIdx;
+      state.lastSpokenStage = 0;
+    }
+    const distMeters = distToTurnKm * 1000;
+    if (distMeters <= 45 && state.lastSpokenStage < 3) {
+      state.lastSpokenStage = 3;
+      speakInstruction(`${step.instruction}`);
+    } else if (distMeters <= 180 && distMeters > 45 && state.lastSpokenStage < 2) {
+      state.lastSpokenStage = 2;
+      speakInstruction(`In ${formatStepDist(distToTurnKm)}, ${step.instruction}`);
+    } else if (distMeters <= 550 && distMeters > 180 && state.lastSpokenStage < 1) {
+      state.lastSpokenStage = 1;
+      speakInstruction(`In ${formatStepDist(distToTurnKm)}, ${step.instruction}`);
+    }
   }
 
   // Update HUD telemetry
@@ -1250,22 +1471,28 @@ function startRide() {
   state.simDeviateSteps = 0;
   state.lastRouteIdx = 0;
   state.lastSpokenStep = -1;
+  state.lastSpokenStage = 0;
+  state.activeStepIdx = 0;
   state.rideStartMs = Date.now();
 
   document.body.classList.remove('panel-collapsed');
   document.body.classList.add('riding-mode');
   els.rideNavBanner.classList.remove('hidden');
   els.rideHud.classList.remove('hidden');
+  els.rideTurnsDrawer.classList.add('hidden');
+  els.hudStepsBtn.classList.remove('active');
   els.hudSimBtn.classList.remove('active');
   els.hudRerouteBtn.classList.remove('busy');
   showRerouteBadge('', false);
   els.navTrackingBadge.textContent = 'GPS';
   els.navTrackingBadge.classList.remove('sim');
 
-  // Resize map to fill full viewport
+  // Unlock orientation for auto-rotate + keep screen awake
+  unlockAutoRotate();
   setTimeout(() => map.resize(), 60);
   updateConeLayer();
   requestWakeLock();
+  renderRideTurnsGuide(1);
 
   const coords = state.lastResult.route.coordinates;
   const initBrng = bearingBetween(coords[0][1], coords[0][0], coords[Math.min(3, coords.length - 1)][1], coords[Math.min(3, coords.length - 1)][0]);
@@ -1388,8 +1615,11 @@ function endRide() {
   releaseWakeLock();
   if ('speechSynthesis' in window) window.speechSynthesis.cancel();
   removeLiveRiderMarker();
+  updateNextTurnMarker(null);
   showRerouteBadge('', false);
   els.hudRerouteBtn.classList.remove('busy');
+  els.rideTurnsDrawer.classList.add('hidden');
+  els.hudStepsBtn.classList.remove('active');
 
   document.body.classList.remove('riding-mode');
   els.rideNavBanner.classList.add('hidden');
@@ -1601,6 +1831,17 @@ els.hudRerouteBtn.addEventListener('click', () => {
 els.hudRecenterBtn.addEventListener('click', () => {
   state.followCamera = true;
 });
+els.hudStepsBtn.addEventListener('click', () => toggleRideTurnsDrawer());
+els.navBannerToggle.addEventListener('click', (e) => {
+  if (e.target.closest('#navWakeBadge')) return;
+  toggleRideTurnsDrawer();
+});
+els.navThenStrip.addEventListener('click', () => toggleRideTurnsDrawer());
+els.closeRideTurnsBtn.addEventListener('click', () => toggleRideTurnsDrawer(false));
+
+els.rotateScreenBtn.addEventListener('click', toggleLandscapeOrientation);
+els.hudRotateBtn.addEventListener('click', toggleLandscapeOrientation);
+unlockAutoRotate();
 els.navVoiceBtn.addEventListener('click', () => {
   state.voiceEnabled = !state.voiceEnabled;
   els.navVoiceBtn.classList.toggle('active', state.voiceEnabled);

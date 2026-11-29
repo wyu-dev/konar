@@ -400,21 +400,61 @@ async function callOSRM(waypoints, excludes) {
     const data = await res.json();
     if (!data?.routes?.length) throw new Error('OSRM returned no routes');
     const rt = data.routes[0];
+    const coords = rt.geometry.coordinates || [];
     const maneuvers = [];
     let containsFerry = false;
-    for (const leg of rt.legs || []) {
-      for (const step of leg.steps || []) {
+    let searchCursor = 0;
+
+    const totalLegs = (rt.legs || []).length;
+    for (let legIdx = 0; legIdx < totalLegs; legIdx++) {
+      const leg = rt.legs[legIdx];
+      const legSteps = leg.steps || [];
+      for (let sIdx = 0; sIdx < legSteps.length; sIdx++) {
+        const step = legSteps[sIdx];
         if (step.mode === 'ferry') containsFerry = true;
-        const mod = step.maneuver?.modifier ? ` ${step.maneuver.modifier}` : '';
-        const name = step.name ? ` onto ${step.name}` : '';
-        const typeStr = (step.maneuver?.type || 'continue').replace(/_/g, ' ');
+        const mType = step.maneuver?.type || 'continue';
+        const mod = step.maneuver?.modifier || '';
+        const isIntermediateStop =
+          (mType === 'arrive' && legIdx < totalLegs - 1) ||
+          (mType === 'depart' && legIdx > 0);
+        if (isIntermediateStop) continue;
+
+        // Snap step maneuver location forward along polyline for accurate shapeIndex
+        const loc = step.maneuver?.location;
+        let shapeIdx = searchCursor;
+        if (loc && coords.length > 1) {
+          const searchEnd = Math.min(coords.length - 1, searchCursor + Math.max(80, Math.floor(coords.length * 0.35)));
+          let bestD = Infinity;
+          for (let ci = searchCursor; ci <= searchEnd; ci++) {
+            const d = haversineKm(loc[1], loc[0], coords[ci][1], coords[ci][0]);
+            if (d < bestD) {
+              bestD = d;
+              shapeIdx = ci;
+            }
+          }
+          if (bestD > 0.25) {
+            // Broader forward search if step was very long
+            for (let ci = searchCursor; ci < coords.length; ci++) {
+              const d = haversineKm(loc[1], loc[0], coords[ci][1], coords[ci][0]);
+              if (d < bestD) {
+                bestD = d;
+                shapeIdx = ci;
+              }
+            }
+          }
+          searchCursor = shapeIdx;
+        }
+
+        const instruction = formatOsrmInstruction(step);
         maneuvers.push({
-          instruction: `${typeStr.charAt(0).toUpperCase() + typeStr.slice(1)}${mod}${name}`,
+          instruction,
           distanceKm: Math.round((step.distance / 1000) * 100) / 100,
           timeSec: Math.round(step.duration || 0),
           streetNames: step.name ? [step.name] : [],
-          type: mapOsrmType(step.maneuver?.type, step.maneuver?.modifier),
-          location: step.maneuver?.location || null,
+          type: mapOsrmType(mType, mod),
+          roundaboutExit: step.maneuver?.exit || null,
+          shapeIndex: shapeIdx,
+          location: loc || coords[shapeIdx] || null,
         });
       }
     }
@@ -423,13 +463,36 @@ async function callOSRM(waypoints, excludes) {
       distanceKm: Math.round((rt.distance / 1000) * 10) / 10,
       durationMin: Math.round(rt.duration / 60),
       containsFerry,
-      coordinates: rt.geometry.coordinates,
+      coordinates: coords,
       maneuvers,
       waypoints,
     };
   } finally {
     clearTimeout(timer);
   }
+}
+
+function formatOsrmInstruction(step) {
+  const m = step.maneuver || {};
+  const type = m.type || 'continue';
+  const mod = (m.modifier || '').replace(/_/g, ' ');
+  const road = step.name ? ` onto ${step.name}` : '';
+  const onRoad = step.name ? ` on ${step.name}` : '';
+
+  if (type === 'depart') return `Head ${mod || 'forward'}${onRoad}`;
+  if (type === 'arrive') return 'Arrive at destination';
+  if (type === 'roundabout' || type === 'rotary') {
+    const exitTxt = m.exit ? `, take exit ${m.exit}` : '';
+    return `Enter roundabout${exitTxt}${road}`;
+  }
+  if (type === 'exit roundabout' || type === 'exit rotary') return `Exit roundabout${road}`;
+  if (type === 'fork') return `Keep ${mod || 'straight'} at fork${road}`;
+  if (type === 'merge') return `Merge ${mod || ''}${road}`.replace(/\s+/g, ' ');
+  if (type === 'on ramp' || type === 'off ramp') return `Take ramp ${mod || ''}${road}`.replace(/\s+/g, ' ');
+  if (type === 'new name' || type === 'continue') return `Continue ${mod || 'straight'}${road}`.replace(/\s+/g, ' ');
+  if (mod.includes('uturn')) return `Make a U-turn${road}`;
+  if (type === 'turn' || type === 'end of road') return `Turn ${mod || 'ahead'}${road}`;
+  return `${type.charAt(0).toUpperCase() + type.slice(1).replace(/_/g, ' ')} ${mod}${road}`.replace(/\s+/g, ' ').trim();
 }
 
 function mapOsrmType(type, modifier = '') {

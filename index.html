@@ -47,6 +47,14 @@
             </svg>
             <span>Install</span>
           </button>
+          <button class="re-badge-btn" id="rotateScreenBtn" title="Switch Landscape / Auto-Rotate">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="2" width="10" height="16" rx="2"></rect>
+              <path d="M18 11v6a2 2 0 0 1-2 2h-6"></path>
+              <polyline points="16 8 18 11 21 9"></polyline>
+            </svg>
+            <span id="rotateBtnLabel">Rotate</span>
+          </button>
           <button class="re-badge-btn" id="openInspectorBtn" title="Inspect routing parameters">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <polyline points="16 18 22 12 16 6"></polyline>
@@ -310,44 +318,66 @@
         <span id="mobilePanelToggleLabel">Full Map</span>
       </button>
 
-      <!-- LIVE RIDE COCKPIT: Top Turn-by-Turn Banner -->
-      <div class="ride-nav-banner hidden" id="rideNavBanner">
-        <div class="nav-arrow-box" id="navArrowBox" aria-hidden="true">
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="19" x2="12" y2="5"></line>
-            <polyline points="5 12 12 5 19 12"></polyline>
-          </svg>
-        </div>
-        <div class="nav-text-wrap">
-          <div class="nav-dist-row">
-            <strong id="navStepDist">-- m</strong>
-            <span class="nav-mode-chip" id="navTrackingBadge">GPS</span>
-            <button type="button" class="nav-wake-chip active" id="navWakeBadge" title="Screen Always On during navigation (tap to toggle)">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-                <circle cx="12" cy="12" r="4"></circle>
-                <line x1="12" y1="2" x2="12" y2="5"></line>
-                <line x1="12" y1="19" x2="12" y2="22"></line>
-                <line x1="4.93" y1="4.93" x2="7.05" y2="7.05"></line>
-                <line x1="16.95" y1="16.95" x2="19.07" y2="19.07"></line>
-                <line x1="2" y1="12" x2="5" y2="12"></line>
-                <line x1="19" y1="12" x2="22" y2="12"></line>
-                <line x1="4.93" y1="19.07" x2="7.05" y2="16.95"></line>
-                <line x1="16.95" y1="7.05" x2="19.07" y2="4.93"></line>
-              </svg>
-              <span id="navWakeText">Awake</span>
-            </button>
-            <span class="nav-reroute-chip hidden" id="navRerouteBadge">Rerouting...</span>
+      <!-- LIVE RIDE COCKPIT: Top Turn-by-Turn Banner + Next-Turn Strip + Expandable Guide -->
+      <div class="ride-nav-stack hidden" id="rideNavBanner">
+        <div class="ride-nav-banner" id="rideNavPrimary">
+          <div class="nav-arrow-box" id="navArrowBox" aria-hidden="true">
+            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="12" y1="19" x2="12" y2="5"></line>
+              <polyline points="5 12 12 5 19 12"></polyline>
+            </svg>
           </div>
-          <div class="nav-instruction" id="navInstruction">Head out along route...</div>
+          <div class="nav-text-wrap" id="navBannerToggle" role="button" tabindex="0" title="Tap to open Turn-by-Turn Guide">
+            <div class="nav-dist-row">
+              <strong id="navStepDist">-- m</strong>
+              <span class="nav-mode-chip" id="navTrackingBadge">GPS</span>
+              <button type="button" class="nav-wake-chip active" id="navWakeBadge" title="Screen Always On during navigation (tap to toggle)">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
+                  <circle cx="12" cy="12" r="4"></circle>
+                  <line x1="12" y1="2" x2="12" y2="5"></line>
+                  <line x1="12" y1="19" x2="12" y2="22"></line>
+                  <line x1="4.93" y1="4.93" x2="7.05" y2="7.05"></line>
+                  <line x1="16.95" y1="16.95" x2="19.07" y2="19.07"></line>
+                  <line x1="2" y1="12" x2="5" y2="12"></line>
+                  <line x1="19" y1="12" x2="22" y2="12"></line>
+                  <line x1="4.93" y1="19.07" x2="7.05" y2="16.95"></line>
+                  <line x1="16.95" y1="7.05" x2="19.07" y2="4.93"></line>
+                </svg>
+                <span id="navWakeText">Awake</span>
+              </button>
+              <span class="nav-reroute-chip hidden" id="navRerouteBadge">Rerouting...</span>
+            </div>
+            <div class="nav-instruction" id="navInstruction">Head out along route...</div>
+          </div>
+          <button type="button" class="nav-voice-btn active" id="navVoiceBtn" title="Toggle Voice Guidance">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+          </button>
         </div>
-        <button type="button" class="nav-voice-btn active" id="navVoiceBtn" title="Toggle Voice Guidance">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-          </svg>
+
+        <!-- Secondary "Then..." Upcoming Turn Preview Strip -->
+        <button type="button" class="nav-then-strip hidden" id="navThenStrip" title="Tap to view all turn-by-turn steps">
+          <span class="nav-then-label">THEN</span>
+          <span class="nav-then-arrow" id="navThenArrow"></span>
+          <span class="nav-then-text" id="navThenText">--</span>
+          <span class="nav-then-chevron" id="navThenChevron">▾</span>
         </button>
+
+        <!-- Expandable Full Turn-by-Turn Guide List during Ride -->
+        <div class="ride-turns-drawer hidden" id="rideTurnsDrawer">
+          <div class="ride-turns-header">
+            <span>Turn-by-Turn Guide</span>
+            <button type="button" class="ride-turns-close" id="closeRideTurnsBtn">Hide</button>
+          </div>
+          <ol class="ride-turns-list" id="rideTurnsList"></ol>
+        </div>
       </div>
+
+      <!-- Toast Notification -->
+      <div class="konar-toast hidden" id="konarToast"></div>
 
       <!-- LIVE RIDE COCKPIT: Bottom Telemetry HUD -->
       <div class="ride-hud hidden" id="rideHud">
@@ -380,12 +410,29 @@
                 <path d="M12 2v3m0 14v3M2 12h3m14 0h3"></path>
               </svg>
             </button>
+            <button type="button" class="hud-mini-btn" id="hudStepsBtn" title="Show Turn-by-Turn Guide">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+                <line x1="8" y1="6" x2="21" y2="6"></line>
+                <line x1="8" y1="12" x2="21" y2="12"></line>
+                <line x1="8" y1="18" x2="21" y2="18"></line>
+                <circle cx="3.5" cy="6" r="1.2" fill="currentColor"></circle>
+                <circle cx="3.5" cy="12" r="1.2" fill="currentColor"></circle>
+                <circle cx="3.5" cy="18" r="1.2" fill="currentColor"></circle>
+              </svg>
+              <span>Guide</span>
+            </button>
+            <button type="button" class="hud-mini-btn" id="hudRotateBtn" title="Toggle Landscape / Fullscreen Rotation">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="4" y="2" width="10" height="16" rx="2"></rect>
+                <path d="M18 11v6a2 2 0 0 1-2 2h-6"></path>
+                <polyline points="16 8 18 11 21 9"></polyline>
+              </svg>
+            </button>
             <button type="button" class="hud-mini-btn" id="hudRerouteBtn" title="Recalculate route (or test off-route in Sim)">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="23 4 23 10 17 10"></polyline>
                 <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
               </svg>
-              <span>Reroute</span>
             </button>
             <button type="button" class="hud-mini-btn" id="hudSimBtn" title="Toggle Demo Ride Simulation">
               Sim

@@ -5,7 +5,6 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "any",
   "background_color": "#FFFFFF",
   "theme_color": "#3B82B6",
   "categories": ["navigation", "travel", "sports"],
