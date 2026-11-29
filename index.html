@@ -47,6 +47,16 @@
             </svg>
             <span>Install</span>
           </button>
+          <button class="re-badge-btn share-header-btn" id="shareAppBtn" title="Share Konar PWA link">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="18" cy="5" r="3"></circle>
+              <circle cx="6" cy="12" r="3"></circle>
+              <circle cx="18" cy="19" r="3"></circle>
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+            </svg>
+            <span>Share</span>
+          </button>
           <button class="re-badge-btn" id="rotateScreenBtn" title="Switch Landscape / Auto-Rotate">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="4" y="2" width="10" height="16" rx="2"></rect>
@@ -273,7 +283,7 @@
           </div>
 
           <!-- Secondary Actions Row -->
-          <div class="route-actions">
+          <div class="route-actions route-actions-3">
             <button type="button" class="action-btn action-secondary" id="shuffleBtn">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
                 <polyline points="23 4 23 10 17 10"></polyline>
@@ -281,13 +291,23 @@
               </svg>
               <span>New Loop</span>
             </button>
+            <button type="button" class="action-btn action-secondary" id="shareRouteBtn">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="18" cy="5" r="3"></circle>
+                <circle cx="6" cy="12" r="3"></circle>
+                <circle cx="18" cy="19" r="3"></circle>
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+              </svg>
+              <span>Share</span>
+            </button>
             <button type="button" class="action-btn action-secondary" id="exportGpxBtn">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <polyline points="7 10 12 15 17 10"></polyline>
                 <line x1="12" y1="15" x2="12" y2="3"></line>
               </svg>
-              <span>Export GPX</span>
+              <span>GPX</span>
             </button>
           </div>
 
@@ -548,6 +568,47 @@
           </div>
           <input type="checkbox" id="optStrictCardo" />
         </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- Share Konar PWA / Route Modal -->
+  <div class="modal-backdrop hidden" id="shareModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>Share Konar</h2>
+        <button class="icon-btn" id="closeShareBtn" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="share-mode-tabs">
+          <button type="button" class="share-tab active" data-share-kind="app" id="shareTabApp">PWA App Link</button>
+          <button type="button" class="share-tab" data-share-kind="route" id="shareTabRoute">Current Route Link</button>
+        </div>
+        <p class="share-desc" id="shareDesc">
+          Kongsi pautan PWA Konar supaya rakan boleh terus buka atau pasang di telefon mereka.
+        </p>
+        <div class="share-url-row">
+          <input type="text" id="shareUrlInput" class="share-url-input" readonly />
+          <button type="button" class="share-copy-btn" id="copyShareUrlBtn">Copy</button>
+        </div>
+        <div class="share-channels">
+          <button type="button" class="share-ch-btn ch-native hidden" id="shareNativeBtn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="18" cy="5" r="3"></circle>
+              <circle cx="6" cy="12" r="3"></circle>
+              <circle cx="18" cy="19" r="3"></circle>
+              <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+              <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+            </svg>
+            <span>Share via Phone...</span>
+          </button>
+          <a class="share-ch-btn ch-whatsapp" id="shareWhatsappLink" href="#" target="_blank" rel="noopener">
+            <span>WhatsApp</span>
+          </a>
+          <a class="share-ch-btn ch-telegram" id="shareTelegramLink" href="#" target="_blank" rel="noopener">
+            <span>Telegram</span>
+          </a>
+        </div>
       </div>
     </div>
   </div>

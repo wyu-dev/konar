@@ -797,6 +797,121 @@ input[type="range"]::-webkit-slider-thumb {
   margin-bottom: 10px;
 }
 
+.route-actions.route-actions-3 {
+  grid-template-columns: 1.2fr 1fr 0.9fr;
+}
+
+.share-header-btn {
+  background: var(--blue-soft);
+  border-color: #B8D8F0;
+  color: var(--blue-dark);
+}
+
+.share-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: #F1F5F9;
+  padding: 4px;
+  border-radius: 12px;
+  margin-bottom: 12px;
+}
+
+.share-tab {
+  border: none;
+  background: transparent;
+  padding: 8px 10px;
+  border-radius: 9px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.share-tab.active {
+  background: #fff;
+  color: var(--blue-dark);
+  box-shadow: var(--shadow-sm);
+}
+
+.share-desc {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+  margin-bottom: 10px;
+}
+
+.share-url-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.share-url-input {
+  flex: 1;
+  min-width: 0;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #F8FAFC;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.76rem;
+  color: var(--text);
+}
+
+.share-copy-btn {
+  padding: 0 14px;
+  border-radius: 10px;
+  border: none;
+  background: var(--blue);
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.share-copy-btn:hover {
+  background: var(--blue-dark);
+}
+
+.share-channels {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.share-ch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: 11px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-decoration: none;
+  border: none;
+  cursor: pointer;
+}
+
+.share-ch-btn.ch-native {
+  grid-column: 1 / -1;
+  background: #0F172A;
+  color: #fff;
+}
+
+.share-ch-btn.ch-whatsapp {
+  background: #25D366;
+  color: #fff;
+}
+
+.share-ch-btn.ch-telegram {
+  background: #229ED9;
+  color: #fff;
+}
+
 .action-btn {
   display: inline-flex;
   align-items: center;

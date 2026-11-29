@@ -156,6 +156,18 @@ const els = {
   optHeatmap: $('optHeatmap'),
   optCone: $('optCone'),
   optStrictCardo: $('optStrictCardo'),
+  shareAppBtn: $('shareAppBtn'),
+  shareRouteBtn: $('shareRouteBtn'),
+  shareModal: $('shareModal'),
+  closeShareBtn: $('closeShareBtn'),
+  shareTabApp: $('shareTabApp'),
+  shareTabRoute: $('shareTabRoute'),
+  shareDesc: $('shareDesc'),
+  shareUrlInput: $('shareUrlInput'),
+  copyShareUrlBtn: $('copyShareUrlBtn'),
+  shareNativeBtn: $('shareNativeBtn'),
+  shareWhatsappLink: $('shareWhatsappLink'),
+  shareTelegramLink: $('shareTelegramLink'),
   rotateScreenBtn: $('rotateScreenBtn'),
   rotateBtnLabel: $('rotateBtnLabel'),
   openInspectorBtn: $('openInspectorBtn'),
@@ -478,8 +490,21 @@ function initMapLayers() {
 map.on('load', () => {
   mapReady = true;
   initMapLayers();
-  // Auto-detect user's high-accuracy GPS on launch; fallback to default Kuantan route if unavailable
-  locateUserHighAccuracy({ auto: true });
+  if (hydrateFromUrlParams()) {
+    // Loaded a shared route link — fly to shared start & compute exact route!
+    startMarker.setLngLat([state.start.lon, state.start.lat]);
+    map.flyTo({ center: [state.start.lon, state.start.lat], zoom: 11.5, duration: 500 });
+    if (state.mode === 'AB' && state.end) {
+      setEndMarker(state.end.lat, state.end.lon);
+    }
+    syncUI();
+    updateStartLabelReverse(state.start.lat, state.start.lon);
+    fetchRoute();
+    showToast('Loaded shared Konar route!');
+  } else {
+    // Auto-detect user's high-accuracy GPS on launch; fallback to default Kuantan route if unavailable
+    locateUserHighAccuracy({ auto: true });
+  }
 });
 
 map.on('style.load', () => {
@@ -1942,6 +1967,170 @@ els.openInspectorBtn.addEventListener('click', () => els.inspectorModal.classLis
 els.closeInspectorBtn.addEventListener('click', () => els.inspectorModal.classList.add('hidden'));
 els.inspectorModal.addEventListener('click', (e) => {
   if (e.target === els.inspectorModal) els.inspectorModal.classList.add('hidden');
+});
+
+// ---------------- Share Konar PWA & Deep-Link Route ----------------
+
+const CANONICAL_PWA_URL = 'https://wyu-dev.github.io/konar/';
+let activeShareKind = 'app';
+
+function getShareBaseUrl() {
+  const host = window.location.hostname;
+  if (host === 'localhost' || host === '127.0.0.1') return CANONICAL_PWA_URL;
+  return `${window.location.origin}${window.location.pathname}`;
+}
+
+function buildRouteShareUrl() {
+  const url = new URL(getShareBaseUrl());
+  url.searchParams.set('mode', state.mode);
+  url.searchParams.set('lat', state.start.lat.toFixed(5));
+  url.searchParams.set('lon', state.start.lon.toFixed(5));
+  url.searchParams.set('profile', state.profile);
+  if (state.mode === 'ROUNDTRIP') {
+    url.searchParams.set('level', String(state.durationLevel));
+    url.searchParams.set('dir', state.direction);
+    url.searchParams.set('jitter', String(state.jitter));
+    if (state.direction === 'Random') {
+      url.searchParams.set('rand', String(state.randomAngle));
+    }
+  } else if (state.end) {
+    url.searchParams.set('elat', state.end.lat.toFixed(5));
+    url.searchParams.set('elon', state.end.lon.toFixed(5));
+  }
+  if (state.excludes.size > 0) {
+    url.searchParams.set('ex', Array.from(state.excludes).join(','));
+  }
+  return url.toString();
+}
+
+function hydrateFromUrlParams() {
+  const sp = new URLSearchParams(window.location.search);
+  const lat = Number(sp.get('lat'));
+  const lon = Number(sp.get('lon'));
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !sp.has('lat')) return false;
+
+  state.start = { lat, lon, label: `${lat.toFixed(4)}, ${lon.toFixed(4)}` };
+  els.startInput.value = state.start.label;
+
+  const mode = sp.get('mode');
+  if (mode === 'AB' || mode === 'ROUNDTRIP') state.mode = mode;
+
+  const prof = sp.get('profile');
+  if (['direct', 'curvy', 'supercurvy'].includes(prof)) state.profile = prof;
+
+  const level = Number(sp.get('level'));
+  if (Number.isFinite(level) && level >= 1 && level <= 8) state.durationLevel = Math.round(level);
+
+  const dir = sp.get('dir');
+  if (dir && (DIRECTION_ANGLES[dir] !== undefined || dir === 'Random')) state.direction = dir;
+
+  const jitter = Number(sp.get('jitter'));
+  if (Number.isFinite(jitter)) state.jitter = Math.max(0, Math.min(19, Math.round(jitter)));
+
+  const rand = Number(sp.get('rand'));
+  if (Number.isFinite(rand)) state.randomAngle = Math.max(0, Math.min(314, Math.round(rand)));
+
+  if (state.mode === 'AB' && sp.has('elat') && sp.has('elon')) {
+    const elat = Number(sp.get('elat'));
+    const elon = Number(sp.get('elon'));
+    if (Number.isFinite(elat) && Number.isFinite(elon)) {
+      state.end = { lat: elat, lon: elon, label: `${elat.toFixed(4)}, ${elon.toFixed(4)}` };
+      els.endInput.value = state.end.label;
+    }
+  }
+
+  if (sp.has('ex')) {
+    const exList = sp.get('ex').split(',').filter((x) => ['motorway', 'toll', 'ferry'].includes(x));
+    state.excludes = new Set(exList);
+    els.optMotorway.checked = state.excludes.has('motorway');
+    els.optToll.checked = state.excludes.has('toll');
+    els.optFerry.checked = state.excludes.has('ferry');
+  }
+  return true;
+}
+
+function getSharePayload(kind) {
+  if (kind === 'route') {
+    const km = state.lastResult?.route?.distanceKm ? `${state.lastResult.route.distanceKm} km ` : '';
+    const title = `Konar — ${km}${state.profile} motorcycle ride`;
+    const text = `Jom ride! Cuba laluan ${km}${state.profile} (${state.direction}) di Konar PWA:`;
+    return { title, text, url: buildRouteShareUrl() };
+  }
+  return {
+    title: 'Konar — Motorcycle Curvy Roundtrip PWA',
+    text: 'Cuba Konar — aplikasi PWA percuma untuk rancang laluan motosikal Curvy & Supercurvy Roundtrip dengan panduan Turn-by-Turn:',
+    url: getShareBaseUrl(),
+  };
+}
+
+function refreshShareModalUI() {
+  const payload = getSharePayload(activeShareKind);
+  els.shareTabApp.classList.toggle('active', activeShareKind === 'app');
+  els.shareTabRoute.classList.toggle('active', activeShareKind === 'route');
+  els.shareDesc.textContent =
+    activeShareKind === 'route'
+      ? 'Kongsi pautan laluan ini — rakan yang buka link akan terus nampak laluan curvy yang sama!'
+      : 'Kongsi pautan PWA Konar supaya rakan boleh terus buka atau pasang di telefon mereka.';
+  els.shareUrlInput.value = payload.url;
+  els.copyShareUrlBtn.textContent = 'Copy';
+
+  const fullMsg = `${payload.text} ${payload.url}`;
+  els.shareWhatsappLink.href = `https://wa.me/?text=${encodeURIComponent(fullMsg)}`;
+  els.shareTelegramLink.href = `https://t.me/share/url?url=${encodeURIComponent(payload.url)}&text=${encodeURIComponent(payload.text)}`;
+
+  if (typeof navigator.share === 'function') {
+    els.shareNativeBtn.classList.remove('hidden');
+  } else {
+    els.shareNativeBtn.classList.add('hidden');
+  }
+}
+
+function openShareModal(kind = 'app') {
+  activeShareKind = kind;
+  refreshShareModalUI();
+  els.shareModal.classList.remove('hidden');
+}
+
+els.shareAppBtn.addEventListener('click', () => openShareModal('app'));
+els.shareRouteBtn.addEventListener('click', () => openShareModal('route'));
+els.closeShareBtn.addEventListener('click', () => els.shareModal.classList.add('hidden'));
+els.shareModal.addEventListener('click', (e) => {
+  if (e.target === els.shareModal) els.shareModal.classList.add('hidden');
+});
+els.shareTabApp.addEventListener('click', () => {
+  activeShareKind = 'app';
+  refreshShareModalUI();
+});
+els.shareTabRoute.addEventListener('click', () => {
+  activeShareKind = 'route';
+  refreshShareModalUI();
+});
+
+els.copyShareUrlBtn.addEventListener('click', async () => {
+  const url = els.shareUrlInput.value;
+  try {
+    await navigator.clipboard.writeText(url);
+    els.copyShareUrlBtn.textContent = 'Copied!';
+    showToast('Link copied to clipboard');
+  } catch {
+    els.shareUrlInput.select();
+    document.execCommand('copy');
+    els.copyShareUrlBtn.textContent = 'Copied!';
+    showToast('Link copied');
+  }
+  setTimeout(() => {
+    els.copyShareUrlBtn.textContent = 'Copy';
+  }, 1800);
+});
+
+els.shareNativeBtn.addEventListener('click', async () => {
+  const payload = getSharePayload(activeShareKind);
+  try {
+    await navigator.share(payload);
+    els.shareModal.classList.add('hidden');
+  } catch {
+    // User cancelled native share sheet
+  }
 });
 
 syncUI();
